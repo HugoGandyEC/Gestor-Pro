@@ -273,19 +273,19 @@ export const LoginView: React.FC = () => {
         </div>
       </div>
 
-      {/* Rodapé com Créditos e Versionamento em Texto Limpo */}
-      <footer className="relative z-10 w-full py-5 text-center text-sm text-[#78716C] space-y-1 px-4 border-t border-orange-200/70 bg-white/40 backdrop-blur-xs">
+      {/* Rodapé com Créditos e Versionamento na cor do botão de login */}
+      <footer className="relative z-10 w-full py-5 text-center text-sm text-white/90 space-y-1 px-4 border-t border-orange-800/20 bg-gradient-to-r from-[#C2410C] via-[#EA580C] to-[#F59E0B]">
         <div className="flex items-center justify-center gap-2.5 flex-wrap">
           <span>
             Sistema desenvolvido por{' '}
-            <strong className="font-bold text-[#1C1917] tracking-wide">{SYSTEM_AUTHOR}</strong>
+            <strong className="font-bold text-white tracking-wide">{SYSTEM_AUTHOR}</strong>
           </span>
-          <span aria-hidden="true" className="text-orange-400">·</span>
-          <span className="font-mono text-[#9A3412] font-semibold">
+          <span aria-hidden="true" className="text-white/60">·</span>
+          <span className="font-mono text-white font-semibold">
             {SYSTEM_VERSION} (Build {SYSTEM_BUILD})
           </span>
         </div>
-        <div className="text-xs sm:text-sm text-[#78716C]">
+        <div className="text-xs sm:text-sm text-white/85">
           {companyDisplayName} · Todos os direitos reservados
         </div>
       </footer>
