@@ -9,6 +9,7 @@ import { PaymentReceiptModal } from './components/PaymentReceiptModal';
 import { OsPaymentReceiptPromptModal } from './components/OsPaymentReceiptPromptModal';
 import { LoginView } from './components/LoginView';
 import { SystemFooter } from './components/SystemFooter';
+import { ApiFeedbackBanner } from './components/ApiFeedbackBanner';
 import {
   DashboardView,
   GoogleCalendarView,
@@ -57,6 +58,7 @@ const getInitialTab = (): ActiveTab => {
 const MainLayout: React.FC = () => {
   const {
     currentRole,
+    setActiveModule,
     activeReceiptModal,
     closeReceiptModal,
     pendingReceiptPrompt,
@@ -97,6 +99,11 @@ const MainLayout: React.FC = () => {
       window.removeEventListener('storage', syncModulos);
     };
   }, []);
+
+  // Sincroniza a tela ativa com o motor de revalidação/polling da API REST
+  React.useEffect(() => {
+    setActiveModule(activeTab);
+  }, [activeTab, setActiveModule]);
 
   // Sync with browser navigation & maintain same screen on reload
   React.useEffect(() => {
@@ -263,6 +270,7 @@ const MainLayout: React.FC = () => {
         {/* Main Content Area */}
         <main className="flex-1 p-3 sm:p-6 lg:p-8 min-w-0 overflow-y-auto flex flex-col justify-between">
           <div className="flex-1">
+            <ApiFeedbackBanner />
             {renderCurrentView()}
           </div>
           {/* Rodapé das telas do sistema com versionamento */}

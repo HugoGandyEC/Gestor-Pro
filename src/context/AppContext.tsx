@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { 
   Employee, 
   Vehicle, 
@@ -136,6 +136,22 @@ import {
   computeUnsyncedDebtInstallments,
   isAutoPayrollExpense
 } from '../utils/financialHelpers';
+import {
+  apiConfig,
+  ApiError,
+  ApiErrorInfo,
+  ApiResourceKey,
+  createInitialResourceStates,
+  erpApi,
+  ResourceSyncState
+} from '../services/api';
+import {
+  createRealtimeSyncController,
+  getResourcesForModule,
+  RealtimeChangeEvent,
+  SyncTriggerReason
+} from '../services/realtimeSync';
+import type { ModuloId } from '../modulos/ativarModulos';
 
 interface AppContextType {
   // Auth & Session
@@ -429,6 +445,17 @@ interface AppContextType {
 
   resetToDefaults: () => void;
 
+  // Centralized REST API & Automatic Synchronization
+  activeModule: ModuloId;
+  setActiveModule: (moduleId: ModuloId) => void;
+  isRestApiEnabled: boolean;
+  apiLoading: boolean;
+  apiError: ApiErrorInfo | null;
+  clearApiError: () => void;
+  resourceStates: Record<ApiResourceKey, ResourceSyncState>;
+  refreshActiveModule: () => Promise<void>;
+  refreshAllResources: () => Promise<void>;
+
   // Analytics Helpers
   getEmployeeById: (id: string) => Employee | undefined;
   getVehicleById: (id: string) => Vehicle | undefined;
@@ -567,57 +594,62 @@ runZeroAbsolutoMigrationOnce();
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
-    const saved = localStorage.getItem(KEYS.AUTH_USER);
-    if (saved) {
-      try {
+    try {
+      const saved = localStorage.getItem(KEYS.AUTH_USER);
+      if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed && parsed.id) return parsed;
-      } catch {}
-    }
+        if (parsed && parsed.id) {
+          const { password: _ignoredPassword, ...safeUser } = parsed;
+          return safeUser as AuthUser;
+        }
+      }
+    } catch {}
     return null; // Inicia deslogado para o usuário acessar pela tela de login no servidor web
   });
 
   const [currentTheme, setCurrentTheme] = useState<AppTheme>(() => {
-    const saved = localStorage.getItem(KEYS.THEME);
-    if (saved === 'fire_gestao' || saved === 'solar_vivido') {
-      return saved;
-    }
+    try {
+      const saved = localStorage.getItem(KEYS.THEME);
+      if (saved === 'fire_gestao' || saved === 'solar_vivido') {
+        return saved;
+      }
+    } catch {}
     return 'fire_gestao';
   });
 
   const [currentRole, setCurrentRole] = useState<UserRole>(() => {
-    const saved = localStorage.getItem(KEYS.ROLE);
-    return (saved as UserRole) || (currentUser?.role || 'admin');
+    try {
+      const saved = localStorage.getItem(KEYS.ROLE);
+      return (saved as UserRole) || (currentUser?.role || 'admin');
+    } catch {
+      return currentUser?.role || 'admin';
+    }
   });
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', currentTheme);
-    localStorage.setItem(KEYS.THEME, currentTheme);
+    try {
+      localStorage.setItem(KEYS.THEME, currentTheme);
+    } catch {}
   }, [currentTheme]);
 
   useEffect(() => {
-    if (currentUser) {
-      localStorage.setItem(KEYS.AUTH_USER, JSON.stringify(currentUser));
-      setCurrentRole(currentUser.role);
-    } else {
-      localStorage.removeItem(KEYS.AUTH_USER);
-    }
+    try {
+      if (currentUser) {
+        const { password: _ignoredPassword, ...safeUser } = currentUser;
+        localStorage.setItem(KEYS.AUTH_USER, JSON.stringify(safeUser));
+        setCurrentRole(currentUser.role);
+      } else {
+        localStorage.removeItem(KEYS.AUTH_USER);
+      }
+    } catch {}
   }, [currentUser]);
 
   const activeThemeDef = useMemo(() => {
     return themeDefinitions.find(t => t.id === currentTheme) || themeDefinitions[0];
   }, [currentTheme]);
 
-  const [authUsers, setAuthUsers] = useState<AuthUser[]>(() => {
-    const saved = localStorage.getItem(KEYS.AUTH_USERS);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      } catch {}
-    }
-    return initialAuthUsers;
-  });
+  const [authUsers, setAuthUsers] = useState<AuthUser[]>(() => initialAuthUsers);
 
   const login = (identifier: string, pass?: string) => {
     const cleanId = identifier.trim().toLowerCase();
@@ -739,462 +771,454 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(null);
   };
 
-  const [companySettings, setCompanySettings] = useState<CompanySettings>(() => {
-    const saved = localStorage.getItem(KEYS.COMPANY_SETTINGS);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved) as CompanySettings;
-        const isLegacyTrade = !parsed.tradeName || parsed.tradeName === 'GestãoPro ERP' || parsed.tradeName === 'GestãoPro';
-        const isLegacyCompany = !parsed.companyName || parsed.companyName === 'GestãoPro - Assistência Técnica & Vendas';
-        return {
-          ...initialCompanySettings,
-          ...parsed,
-          tradeName: isLegacyTrade ? initialCompanySettings.tradeName : parsed.tradeName,
-          companyName: isLegacyCompany ? initialCompanySettings.companyName : parsed.companyName
-        };
-      } catch {}
-    }
-    return initialCompanySettings;
-  });
-
-  const [sequenceSettings, setSequenceSettings] = useState<SequenceSettings>(() => {
-    const saved = localStorage.getItem(KEYS.SEQUENCE_SETTINGS);
-    if (saved) {
-      try { return JSON.parse(saved); } catch {}
-    }
-    return initialCompanySettings.sequenceSettings || initialSequenceSettings;
-  });
-
-  const [warrantyPolicies, setWarrantyPolicies] = useState<WarrantyPolicy[]>(() => {
-    const saved = localStorage.getItem(KEYS.WARRANTY_POLICIES);
-    return saved ? JSON.parse(saved) : initialWarrantyPolicies;
-  });
-
-  const [serviceCatalog, setServiceCatalog] = useState<ServiceCatalogItem[]>(() => {
-    const saved = localStorage.getItem(KEYS.SERVICE_CATALOG);
-    return saved ? JSON.parse(saved) : initialServiceCatalog;
-  });
-
-  const [checklistTemplates, setChecklistTemplates] = useState<ChecklistTemplate[]>(() => {
-    const saved = localStorage.getItem(KEYS.CHECKLIST_TEMPLATES);
-    return saved ? JSON.parse(saved) : initialChecklistTemplates;
-  });
-
-  const [clients, setClients] = useState<Client[]>(() => {
-    const saved = localStorage.getItem(KEYS.CLIENTS);
-    return saved ? JSON.parse(saved) : initialClients;
-  });
-
-  const [suppliers, setSuppliers] = useState<Supplier[]>(() => {
-    const saved = localStorage.getItem(KEYS.SUPPLIERS);
-    return saved ? JSON.parse(saved) : initialSuppliers;
-  });
-
-  const [products, setProducts] = useState<Product[]>(() => {
-    const saved = localStorage.getItem(KEYS.PRODUCTS);
-    return saved ? JSON.parse(saved) : initialProducts;
-  });
+  const isRestApiEnabled = apiConfig.isConfigured;
 
   // Helper to keep taxonomies alphabetically sorted
   const sortAlpha = (list: string[]) => {
     return [...list].sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
   };
 
-  const [productCategories, setProductCategories] = useState<string[]>(() => {
-    const saved = localStorage.getItem(KEYS.PRODUCT_CATEGORIES);
-    return sortAlpha(saved ? JSON.parse(saved) : initialProductCategories);
-  });
+  // Quando a API REST está configurada (VITE_API_URL), os dados de negócio partem vazios e
+  // são carregados exclusivamente do servidor, sem depender de localStorage por dispositivo.
+  const [companySettings, setCompanySettings] = useState<CompanySettings>(() => initialCompanySettings);
+  const [sequenceSettings, setSequenceSettings] = useState<SequenceSettings>(
+    () => initialCompanySettings.sequenceSettings || initialSequenceSettings
+  );
+  const [warrantyPolicies, setWarrantyPolicies] = useState<WarrantyPolicy[]>(() => initialWarrantyPolicies);
+  const [serviceCatalog, setServiceCatalog] = useState<ServiceCatalogItem[]>(() => initialServiceCatalog);
+  const [checklistTemplates, setChecklistTemplates] = useState<ChecklistTemplate[]>(() => initialChecklistTemplates);
 
-  const [productSubcategories, setProductSubcategories] = useState<string[]>(() => {
-    const saved = localStorage.getItem(KEYS.PRODUCT_SUBCATEGORIES);
-    return sortAlpha(saved ? JSON.parse(saved) : initialProductSubcategories);
-  });
-
-  const [productBrands, setProductBrands] = useState<string[]>(() => {
-    const saved = localStorage.getItem(KEYS.PRODUCT_BRANDS);
-    return sortAlpha(saved ? JSON.parse(saved) : initialProductBrands);
-  });
-
-  const [productTags, setProductTags] = useState<string[]>(() => {
-    const saved = localStorage.getItem(KEYS.PRODUCT_TAGS);
-    return sortAlpha(saved ? JSON.parse(saved) : initialProductTags);
-  });
-
-  const [stockMovements, setStockMovements] = useState<StockMovement[]>(() => {
-    const saved = localStorage.getItem(KEYS.STOCK);
-    return saved ? JSON.parse(saved) : initialStockMovements;
-  });
-
-  const [cardRates, setCardRates] = useState<CardMachineRate[]>(() => {
-    const saved = localStorage.getItem(KEYS.CARD_RATES);
-    return saved ? JSON.parse(saved) : initialCardRates;
-  });
-
-  const [cardOperators, setCardOperators] = useState<CardOperator[]>(() => {
-    const saved = localStorage.getItem(KEYS.CARD_OPERATORS);
-    if (!saved) return initialCardOperators;
-    try {
-      const parsed: CardOperator[] = JSON.parse(saved);
-      const hasInfinitePay = parsed.some(op => op.code === 'infinitepay');
-      if (!hasInfinitePay) {
-        const inf = initialCardOperators.find(op => op.code === 'infinitepay');
-        if (inf) return [...parsed, inf];
-      }
-      return parsed;
-    } catch {
-      return initialCardOperators;
-    }
-  });
-
-  const [pagBankTransactions, setPagBankTransactions] = useState<PagBankTransaction[]>(() => {
-    const saved = localStorage.getItem(KEYS.PAGBANK_TRANSACTIONS);
-    return saved ? JSON.parse(saved) : initialPagBankTransactions;
-  });
-
-  const [customerTickets, setCustomerTickets] = useState<CustomerPortalTicket[]>(() => {
-    const saved = localStorage.getItem(KEYS.TICKETS);
-    return saved ? JSON.parse(saved) : initialCustomerTickets;
-  });
-
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => {
-    const saved = localStorage.getItem(KEYS.LOGS);
-    return saved ? JSON.parse(saved) : initialAuditLogs;
-  });
-
-  const [employees, setEmployees] = useState<Employee[]>(() => {
-    const saved = localStorage.getItem(KEYS.EMPLOYEES);
-    return saved ? JSON.parse(saved) : initialEmployees;
-  });
-
-  const [vehicles, setVehicles] = useState<Vehicle[]>(() => {
-    const saved = localStorage.getItem(KEYS.VEHICLES);
-    return saved ? JSON.parse(saved) : initialVehicles;
-  });
-
-  const [vehicleExpenses, setVehicleExpenses] = useState<VehicleMaintenance[]>(() => {
-    const saved = localStorage.getItem(KEYS.VEHICLE_EXPENSES);
-    return saved ? JSON.parse(saved) : initialVehicleExpenses;
-  });
-
-  const [generalExpenses, setGeneralExpenses] = useState<GeneralExpense[]>(() => {
-    const saved = localStorage.getItem(KEYS.GENERAL_EXPENSES);
-    return saved ? JSON.parse(saved) : initialGeneralExpenses;
-  });
-
-  const [serviceOrders, setServiceOrders] = useState<ServiceOrder[]>(() => {
-    const saved = localStorage.getItem(KEYS.SERVICE_ORDERS);
-    return saved ? JSON.parse(saved) : initialServiceOrders;
-  });
-
-  const [directSales, setDirectSales] = useState<DirectSale[]>(() => {
-    const saved = localStorage.getItem(KEYS.DIRECT_SALES);
-    return saved ? JSON.parse(saved) : initialDirectSales;
-  });
-
-  const [setupCosts, setSetupCosts] = useState<InitialSetupCostItem[]>(() => {
-    const saved = localStorage.getItem(KEYS.SETUP_COSTS);
-    if (!saved) return initialSetupCosts;
-    try {
-      const parsed = JSON.parse(saved);
-      return Array.isArray(parsed) ? parsed : initialSetupCosts;
-    } catch {
-      return initialSetupCosts;
-    }
-  });
-
-  const [appointments, setAppointments] = useState<CompanyAppointment[]>(() => {
-    const saved = localStorage.getItem(KEYS.APPOINTMENTS);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed.filter(
-            (a: CompanyAppointment) => !a?.isSample && !String(a?.id || '').startsWith('apt-sample-')
-          );
-        }
-      } catch {}
-    }
-    return initialAppointments;
-  });
+  const [clients, setClients] = useState<Client[]>(() => (isRestApiEnabled ? [] : initialClients));
+  const [suppliers, setSuppliers] = useState<Supplier[]>(() => (isRestApiEnabled ? [] : initialSuppliers));
+  const [products, setProducts] = useState<Product[]>(() => (isRestApiEnabled ? [] : initialProducts));
+  const [productCategories, setProductCategories] = useState<string[]>(() => sortAlpha(initialProductCategories));
+  const [productSubcategories, setProductSubcategories] = useState<string[]>(() => sortAlpha(initialProductSubcategories));
+  const [productBrands, setProductBrands] = useState<string[]>(() => sortAlpha(initialProductBrands));
+  const [productTags, setProductTags] = useState<string[]>(() => sortAlpha(initialProductTags));
+  const [stockMovements, setStockMovements] = useState<StockMovement[]>(() => (isRestApiEnabled ? [] : initialStockMovements));
+  const [cardRates, setCardRates] = useState<CardMachineRate[]>(() => initialCardRates);
+  const [cardOperators, setCardOperators] = useState<CardOperator[]>(() => initialCardOperators);
+  const [pagBankTransactions, setPagBankTransactions] = useState<PagBankTransaction[]>(() => (isRestApiEnabled ? [] : initialPagBankTransactions));
+  const [customerTickets, setCustomerTickets] = useState<CustomerPortalTicket[]>(() => (isRestApiEnabled ? [] : initialCustomerTickets));
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => (isRestApiEnabled ? [] : initialAuditLogs));
+  const [employees, setEmployees] = useState<Employee[]>(() => (isRestApiEnabled ? [] : initialEmployees));
+  const [vehicles, setVehicles] = useState<Vehicle[]>(() => (isRestApiEnabled ? [] : initialVehicles));
+  const [vehicleExpenses, setVehicleExpenses] = useState<VehicleMaintenance[]>(() => (isRestApiEnabled ? [] : initialVehicleExpenses));
+  const [generalExpenses, setGeneralExpenses] = useState<GeneralExpense[]>(() => (isRestApiEnabled ? [] : initialGeneralExpenses));
+  const [serviceOrders, setServiceOrders] = useState<ServiceOrder[]>(() => (isRestApiEnabled ? [] : initialServiceOrders));
+  const [directSales, setDirectSales] = useState<DirectSale[]>(() => (isRestApiEnabled ? [] : initialDirectSales));
+  const [setupCosts, setSetupCosts] = useState<InitialSetupCostItem[]>(() => (isRestApiEnabled ? [] : initialSetupCosts));
+  const [appointments, setAppointments] = useState<CompanyAppointment[]>(() => (isRestApiEnabled ? [] : initialAppointments));
 
   const [selectedMonthYear, setSelectedMonthYear] = useState<string>(() => {
-    const saved = localStorage.getItem(KEYS.SELECTED_MONTH);
-    return saved || getCurrentMonthYear();
-  });
-
-  const [cashSessions, setCashSessions] = useState<CashRegisterSession[]>(() => {
-    const saved = localStorage.getItem(KEYS.CASH_SESSIONS);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      } catch {}
+    try {
+      const saved = localStorage.getItem(KEYS.SELECTED_MONTH);
+      return saved || getCurrentMonthYear();
+    } catch {
+      return getCurrentMonthYear();
     }
-    return [];
   });
 
-  const [cashMovements, setCashMovements] = useState<CashRegisterMovement[]>(() => {
-    const saved = localStorage.getItem(KEYS.CASH_MOVEMENTS);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      } catch {}
-    }
-    return [];
-  });
-
-  const [paymentReceipts, setPaymentReceipts] = useState<PaymentReceipt[]>(() => {
-    const saved = localStorage.getItem(KEYS.PAYMENT_RECEIPTS);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      } catch {}
-    }
-    return [];
-  });
-
+  const [cashSessions, setCashSessions] = useState<CashRegisterSession[]>([]);
+  const [cashMovements, setCashMovements] = useState<CashRegisterMovement[]>([]);
+  const [paymentReceipts, setPaymentReceipts] = useState<PaymentReceipt[]>([]);
   const [activeReceiptModal, setActiveReceiptModal] = useState<PaymentReceipt | null>(null);
   const [pendingReceiptPrompt, setPendingReceiptPrompt] = useState<PendingReceiptPrompt | null>(null);
-
-  const [supplierProductMappings, setSupplierProductMappings] = useState<SupplierProductMapping[]>(() => {
-    const saved = localStorage.getItem(KEYS.SUPPLIER_PRODUCT_MAPPINGS);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      } catch {}
-    }
-    return [];
-  });
-
-  const [stockImportRecords, setStockImportRecords] = useState<StockImportRecord[]>(() => {
-    const saved = localStorage.getItem(KEYS.STOCK_IMPORT_RECORDS);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed.map((rec: any) => ({
-            ...rec,
-            status: rec?.status === 'desfeita' ? 'desfeita' : 'concluida',
-            itemsSnapshot: Array.isArray(rec?.itemsSnapshot) ? rec.itemsSnapshot : [],
-            createdProductIds: Array.isArray(rec?.createdProductIds) ? rec.createdProductIds : [],
-            generatedExpenseIds: Array.isArray(rec?.generatedExpenseIds)
-              ? rec.generatedExpenseIds
-              : rec?.financialMode === 'create_new' && Array.isArray(rec?.linkedExpenseIds)
-              ? rec.linkedExpenseIds
-              : [],
-          }));
-        }
-      } catch {}
-    }
-    return [];
-  });
+  const [supplierProductMappings, setSupplierProductMappings] = useState<SupplierProductMapping[]>([]);
+  const [stockImportRecords, setStockImportRecords] = useState<StockImportRecord[]>([]);
 
   const activeCashSession = useMemo(() => {
     return cashSessions.find(s => s.status === 'aberto') || null;
   }, [cashSessions]);
 
-const SYNC_CHANNEL_NAME = 'gestaopro_sync_channel_v4';
-
-const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
-  try {
-    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-      const channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
-      channel.postMessage({ type, key, timestamp: Date.now() });
-      channel.close();
-    }
-  } catch {}
-};
-
-  // LocalStorage sync
-  useEffect(() => { localStorage.setItem(KEYS.ROLE, currentRole); broadcastSync('KEY', KEYS.ROLE); }, [currentRole]);
-  useEffect(() => { localStorage.setItem(KEYS.COMPANY_SETTINGS, JSON.stringify(companySettings)); broadcastSync('KEY', KEYS.COMPANY_SETTINGS); }, [companySettings]);
-  useEffect(() => { localStorage.setItem(KEYS.SERVICE_CATALOG, JSON.stringify(serviceCatalog)); broadcastSync('KEY', KEYS.SERVICE_CATALOG); }, [serviceCatalog]);
-  useEffect(() => { localStorage.setItem(KEYS.CHECKLIST_TEMPLATES, JSON.stringify(checklistTemplates)); broadcastSync('KEY', KEYS.CHECKLIST_TEMPLATES); }, [checklistTemplates]);
-  useEffect(() => { localStorage.setItem(KEYS.CLIENTS, JSON.stringify(clients)); broadcastSync('KEY', KEYS.CLIENTS); }, [clients]);
-  useEffect(() => { localStorage.setItem(KEYS.SUPPLIERS, JSON.stringify(suppliers)); broadcastSync('KEY', KEYS.SUPPLIERS); }, [suppliers]);
-  useEffect(() => { localStorage.setItem(KEYS.PRODUCTS, JSON.stringify(products)); broadcastSync('KEY', KEYS.PRODUCTS); }, [products]);
-  useEffect(() => { localStorage.setItem(KEYS.PRODUCT_CATEGORIES, JSON.stringify(productCategories)); broadcastSync('KEY', KEYS.PRODUCT_CATEGORIES); }, [productCategories]);
-  useEffect(() => { localStorage.setItem(KEYS.PRODUCT_SUBCATEGORIES, JSON.stringify(productSubcategories)); broadcastSync('KEY', KEYS.PRODUCT_SUBCATEGORIES); }, [productSubcategories]);
-  useEffect(() => { localStorage.setItem(KEYS.PRODUCT_BRANDS, JSON.stringify(productBrands)); broadcastSync('KEY', KEYS.PRODUCT_BRANDS); }, [productBrands]);
-  useEffect(() => { localStorage.setItem(KEYS.PRODUCT_TAGS, JSON.stringify(productTags)); broadcastSync('KEY', KEYS.PRODUCT_TAGS); }, [productTags]);
-  useEffect(() => { localStorage.setItem(KEYS.STOCK, JSON.stringify(stockMovements)); broadcastSync('KEY', KEYS.STOCK); }, [stockMovements]);
-  useEffect(() => { localStorage.setItem(KEYS.CARD_RATES, JSON.stringify(cardRates)); broadcastSync('KEY', KEYS.CARD_RATES); }, [cardRates]);
-  useEffect(() => { localStorage.setItem(KEYS.CARD_OPERATORS, JSON.stringify(cardOperators)); broadcastSync('KEY', KEYS.CARD_OPERATORS); }, [cardOperators]);
-  useEffect(() => { localStorage.setItem(KEYS.PAGBANK_TRANSACTIONS, JSON.stringify(pagBankTransactions)); broadcastSync('KEY', KEYS.PAGBANK_TRANSACTIONS); }, [pagBankTransactions]);
-  useEffect(() => { localStorage.setItem(KEYS.TICKETS, JSON.stringify(customerTickets)); broadcastSync('KEY', KEYS.TICKETS); }, [customerTickets]);
-  useEffect(() => { localStorage.setItem(KEYS.LOGS, JSON.stringify(auditLogs)); broadcastSync('KEY', KEYS.LOGS); }, [auditLogs]);
-  useEffect(() => { localStorage.setItem(KEYS.EMPLOYEES, JSON.stringify(employees)); broadcastSync('KEY', KEYS.EMPLOYEES); }, [employees]);
-  useEffect(() => { localStorage.setItem(KEYS.VEHICLES, JSON.stringify(vehicles)); broadcastSync('KEY', KEYS.VEHICLES); }, [vehicles]);
-  useEffect(() => { localStorage.setItem(KEYS.VEHICLE_EXPENSES, JSON.stringify(vehicleExpenses)); broadcastSync('KEY', KEYS.VEHICLE_EXPENSES); }, [vehicleExpenses]);
-  useEffect(() => { localStorage.setItem(KEYS.GENERAL_EXPENSES, JSON.stringify(generalExpenses)); broadcastSync('KEY', KEYS.GENERAL_EXPENSES); }, [generalExpenses]);
-  useEffect(() => { localStorage.setItem(KEYS.SERVICE_ORDERS, JSON.stringify(serviceOrders)); broadcastSync('KEY', KEYS.SERVICE_ORDERS); }, [serviceOrders]);
-  useEffect(() => { localStorage.setItem(KEYS.DIRECT_SALES, JSON.stringify(directSales)); broadcastSync('KEY', KEYS.DIRECT_SALES); }, [directSales]);
-  useEffect(() => { localStorage.setItem(KEYS.SETUP_COSTS, JSON.stringify(setupCosts)); broadcastSync('KEY', KEYS.SETUP_COSTS); }, [setupCosts]);
-  useEffect(() => { localStorage.setItem(KEYS.APPOINTMENTS, JSON.stringify(appointments)); broadcastSync('KEY', KEYS.APPOINTMENTS); }, [appointments]);
-  useEffect(() => { localStorage.setItem(KEYS.SELECTED_MONTH, selectedMonthYear); broadcastSync('KEY', KEYS.SELECTED_MONTH); }, [selectedMonthYear]);
-  useEffect(() => { localStorage.setItem(KEYS.SEQUENCE_SETTINGS, JSON.stringify(sequenceSettings)); broadcastSync('KEY', KEYS.SEQUENCE_SETTINGS); }, [sequenceSettings]);
-  useEffect(() => { localStorage.setItem(KEYS.WARRANTY_POLICIES, JSON.stringify(warrantyPolicies)); broadcastSync('KEY', KEYS.WARRANTY_POLICIES); }, [warrantyPolicies]);
-  useEffect(() => { localStorage.setItem(KEYS.CASH_SESSIONS, JSON.stringify(cashSessions)); broadcastSync('KEY', KEYS.CASH_SESSIONS); }, [cashSessions]);
-  useEffect(() => { localStorage.setItem(KEYS.CASH_MOVEMENTS, JSON.stringify(cashMovements)); broadcastSync('KEY', KEYS.CASH_MOVEMENTS); }, [cashMovements]);
-  useEffect(() => { localStorage.setItem(KEYS.PAYMENT_RECEIPTS, JSON.stringify(paymentReceipts)); broadcastSync('KEY', KEYS.PAYMENT_RECEIPTS); }, [paymentReceipts]);
-  useEffect(() => { localStorage.setItem(KEYS.AUTH_USERS, JSON.stringify(authUsers)); broadcastSync('KEY', KEYS.AUTH_USERS); }, [authUsers]);
-  useEffect(() => { localStorage.setItem(KEYS.SUPPLIER_PRODUCT_MAPPINGS, JSON.stringify(supplierProductMappings)); broadcastSync('KEY', KEYS.SUPPLIER_PRODUCT_MAPPINGS); }, [supplierProductMappings]);
-  useEffect(() => { localStorage.setItem(KEYS.STOCK_IMPORT_RECORDS, JSON.stringify(stockImportRecords)); broadcastSync('KEY', KEYS.STOCK_IMPORT_RECORDS); }, [stockImportRecords]);
-
-  // Real-time synchronization across browser tabs and devices (desktop & mobile)
+  // Apenas preferências visuais locais de navegação (nunca dados de negócio)
   useEffect(() => {
-    let channel: BroadcastChannel | null = null;
     try {
-      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
-      }
+      localStorage.setItem(KEYS.ROLE, currentRole);
     } catch {}
+  }, [currentRole]);
 
-    const handleSync = (key: string | null, rawValue?: string | null) => {
-      if (!key) return;
-      try {
-        const val = rawValue !== undefined ? rawValue : localStorage.getItem(key);
-        if (val === null) return;
-        const parsed = JSON.parse(val);
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEYS.SELECTED_MONTH, selectedMonthYear);
+    } catch {}
+  }, [selectedMonthYear]);
 
-        switch (key) {
-          case KEYS.CLIENTS:
-            if (Array.isArray(parsed)) setClients(parsed);
-            break;
-          case KEYS.SUPPLIERS:
-            if (Array.isArray(parsed)) setSuppliers(parsed);
-            break;
-          case KEYS.PRODUCTS:
-            if (Array.isArray(parsed)) setProducts(parsed);
-            break;
-          case KEYS.STOCK:
-            if (Array.isArray(parsed)) setStockMovements(parsed);
-            break;
-          case KEYS.SUPPLIER_PRODUCT_MAPPINGS:
-            if (Array.isArray(parsed)) setSupplierProductMappings(parsed);
-            break;
-          case KEYS.STOCK_IMPORT_RECORDS:
-            if (Array.isArray(parsed)) setStockImportRecords(parsed);
-            break;
-          case KEYS.CARD_RATES:
-            if (Array.isArray(parsed)) setCardRates(parsed);
-            break;
-          case KEYS.CARD_OPERATORS:
-            if (Array.isArray(parsed)) setCardOperators(parsed);
-            break;
-          case KEYS.PAGBANK_TRANSACTIONS:
-            if (Array.isArray(parsed)) setPagBankTransactions(parsed);
-            break;
-          case KEYS.TICKETS:
-            if (Array.isArray(parsed)) setCustomerTickets(parsed);
-            break;
-          case KEYS.LOGS:
-            if (Array.isArray(parsed)) setAuditLogs(parsed);
-            break;
-          case KEYS.EMPLOYEES:
-            if (Array.isArray(parsed)) setEmployees(parsed);
-            break;
-          case KEYS.VEHICLES:
-            if (Array.isArray(parsed)) setVehicles(parsed);
-            break;
-          case KEYS.VEHICLE_EXPENSES:
-            if (Array.isArray(parsed)) setVehicleExpenses(parsed);
-            break;
-          case KEYS.GENERAL_EXPENSES:
-            if (Array.isArray(parsed)) setGeneralExpenses(parsed);
-            break;
-          case KEYS.SERVICE_ORDERS:
-            if (Array.isArray(parsed)) setServiceOrders(parsed);
-            break;
-          case KEYS.DIRECT_SALES:
-            if (Array.isArray(parsed)) setDirectSales(parsed);
-            break;
-          case KEYS.SETUP_COSTS:
-            if (Array.isArray(parsed)) setSetupCosts(parsed);
-            break;
-          case KEYS.APPOINTMENTS:
-            if (Array.isArray(parsed)) setAppointments(parsed);
-            break;
-          case KEYS.COMPANY_SETTINGS:
-            if (parsed && typeof parsed === 'object') setCompanySettings(parsed);
-            break;
-          case KEYS.SERVICE_CATALOG:
-            if (Array.isArray(parsed)) setServiceCatalog(parsed);
-            break;
-          case KEYS.CHECKLIST_TEMPLATES:
-            if (Array.isArray(parsed)) setChecklistTemplates(parsed);
-            break;
-          case KEYS.SEQUENCE_SETTINGS:
-            if (parsed && typeof parsed === 'object') setSequenceSettings(parsed);
-            break;
-          case KEYS.WARRANTY_POLICIES:
-            if (Array.isArray(parsed)) setWarrantyPolicies(parsed);
-            break;
-          case KEYS.PRODUCT_CATEGORIES:
-            if (Array.isArray(parsed)) setProductCategories(parsed);
-            break;
-          case KEYS.PRODUCT_SUBCATEGORIES:
-            if (Array.isArray(parsed)) setProductSubcategories(parsed);
-            break;
-          case KEYS.PRODUCT_BRANDS:
-            if (Array.isArray(parsed)) setProductBrands(parsed);
-            break;
-          case KEYS.PRODUCT_TAGS:
-            if (Array.isArray(parsed)) setProductTags(parsed);
-            break;
-          case KEYS.CASH_SESSIONS:
-            if (Array.isArray(parsed)) setCashSessions(parsed);
-            break;
-          case KEYS.CASH_MOVEMENTS:
-            if (Array.isArray(parsed)) setCashMovements(parsed);
-            break;
-          case KEYS.PAYMENT_RECEIPTS:
-            if (Array.isArray(parsed)) setPaymentReceipts(parsed);
-            break;
-          default:
-            break;
-        }
-      } catch {}
-    };
+  // =========================================================================
+  // CAMADA CENTRALIZADA DE API REST & SINCRONIZAÇÃO AUTOMÁTICA
+  // =========================================================================
+  const [activeModule, setActiveModuleState] = useState<ModuloId>('dashboard');
+  const activeModuleRef = useRef<ModuloId>('dashboard');
+  const [apiLoading, setApiLoading] = useState<boolean>(false);
+  const [apiError, setApiError] = useState<ApiErrorInfo | null>(null);
+  const [resourceStates, setResourceStates] = useState<Record<ApiResourceKey, ResourceSyncState>>(
+    () => createInitialResourceStates()
+  );
+  const inFlightResourcesRef = useRef<Set<ApiResourceKey>>(new Set());
+  const hasCompletedInitialLoadRef = useRef<boolean>(false);
 
-    const handleStorageEvent = (e: StorageEvent) => {
-      if (e.key) {
-        handleSync(e.key, e.newValue);
-      }
-    };
+  const setActiveModule = useCallback((moduleId: ModuloId) => {
+    activeModuleRef.current = moduleId;
+    setActiveModuleState(moduleId);
+  }, []);
 
-    window.addEventListener('storage', handleStorageEvent);
+  const clearApiError = useCallback(() => {
+    setApiError(null);
+  }, []);
 
-    if (channel) {
-      channel.onmessage = (event) => {
-        if (event.data?.type === 'KEY' && event.data.key) {
-          handleSync(event.data.key);
-        } else if (event.data?.type === 'FULL') {
-          Object.values(KEYS).forEach(k => handleSync(k));
-        }
+  const toApiErrorInfo = useCallback((err: unknown): ApiErrorInfo => {
+    if (err instanceof ApiError) {
+      return {
+        message: err.message,
+        status: err.status || undefined,
+        endpoint: err.endpoint,
+        method: err.method,
+        timestamp: new Date().toISOString()
       };
     }
-
-    return () => {
-      window.removeEventListener('storage', handleStorageEvent);
-      if (channel) {
-        channel.close();
-      }
+    return {
+      message: err instanceof Error ? err.message : 'Falha ao comunicar com a API REST.',
+      timestamp: new Date().toISOString()
     };
   }, []);
 
-  // Real-time Cloud Synchronization between physical devices (PC <-> Celular) via Firestore
+  const runApiMutation = useCallback(
+    <T,>(
+      operation: () => Promise<T>,
+      rollback?: () => void,
+      onSuccess?: (serverData: T) => void
+    ) => {
+      if (!apiConfig.isConfigured) return;
+      void operation()
+        .then((serverData) => {
+          if (onSuccess) onSuccess(serverData);
+          setApiError(null);
+        })
+        .catch((err) => {
+          if (rollback) rollback();
+          setApiError(toApiErrorInfo(err));
+        });
+    },
+    [toApiErrorInfo]
+  );
+
+  const runOptionalApiMutation = useCallback(<T,>(operation: () => Promise<T>) => {
+    if (!apiConfig.isConfigured) return;
+    void operation().catch((err) => {
+      // Recursos complementares opcionais não interrompem o fluxo se retornarem 404/501
+      if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
+        return;
+      }
+    });
+  }, []);
+
+  const upsertById = <T extends { id: string }>(list: T[], item: T): T[] => {
+    const exists = list.some(entry => entry.id === item.id);
+    return exists ? list.map(entry => (entry.id === item.id ? item : entry)) : [item, ...list];
+  };
+
+  const fetchResources = useCallback(
+    async (
+      resources: ApiResourceKey[],
+      options?: { showGlobalLoader?: boolean; reason?: SyncTriggerReason }
+    ) => {
+      if (!apiConfig.isConfigured) return;
+      const uniqueTargets = Array.from(new Set(resources)).filter(
+        key => !inFlightResourcesRef.current.has(key)
+      );
+      if (uniqueTargets.length === 0) return;
+
+      uniqueTargets.forEach(key => inFlightResourcesRef.current.add(key));
+      if (options?.showGlobalLoader) {
+        setApiLoading(true);
+      }
+
+      setResourceStates(prev => {
+        const next = { ...prev };
+        uniqueTargets.forEach(key => {
+          next[key] = { ...next[key], status: 'loading', error: null, errorStatus: null };
+        });
+        return next;
+      });
+
+      const fetchSingle = async (key: ApiResourceKey): Promise<number> => {
+        switch (key) {
+          case 'serviceOrders': {
+            const data = await erpApi.serviceOrders.list();
+            setServiceOrders(data);
+            return data.length;
+          }
+          case 'directSales': {
+            const data = await erpApi.directSales.list();
+            setDirectSales(data);
+            return data.length;
+          }
+          case 'pdvSessions': {
+            const data = await erpApi.pdv.listSessions();
+            setCashSessions(data);
+            return data.length;
+          }
+          case 'pdvMovements': {
+            const data = await erpApi.pdv.listMovements();
+            setCashMovements(data);
+            return data.length;
+          }
+          case 'pdvReceipts': {
+            const data = await erpApi.pdv.listReceipts();
+            setPaymentReceipts(data);
+            return data.length;
+          }
+          case 'clients': {
+            const data = await erpApi.clients.list();
+            setClients(data);
+            return data.length;
+          }
+          case 'products': {
+            const data = await erpApi.stock.listProducts();
+            setProducts(data);
+            return data.length;
+          }
+          case 'stockMovements': {
+            const data = await erpApi.stock.listMovements();
+            setStockMovements(data);
+            return data.length;
+          }
+          case 'generalExpenses': {
+            const data = await erpApi.financial.listExpenses();
+            setGeneralExpenses(data);
+            return data.length;
+          }
+          case 'employees': {
+            const data = await erpApi.employees.list();
+            setEmployees(data);
+            return data.length;
+          }
+        }
+      };
+
+      try {
+        const settled = await Promise.allSettled(
+          uniqueTargets.map(async (key) => ({ key, count: await fetchSingle(key) }))
+        );
+
+        let firstError: ApiErrorInfo | null = null;
+        const nowIso = new Date().toISOString();
+
+        setResourceStates(prev => {
+          const next = { ...prev };
+          settled.forEach((result, idx) => {
+            const key = uniqueTargets[idx];
+            if (result.status === 'fulfilled') {
+              const count = result.value.count;
+              next[key] = {
+                status: count === 0 ? 'empty' : 'success',
+                error: null,
+                errorStatus: null,
+                lastSyncedAt: nowIso,
+                itemCount: count
+              };
+            } else {
+              const errInfo = toApiErrorInfo(result.reason);
+              if (!firstError) firstError = errInfo;
+              next[key] = {
+                ...next[key],
+                status: 'error',
+                error: errInfo.message,
+                errorStatus: errInfo.status ?? null
+              };
+            }
+          });
+          return next;
+        });
+
+        if (firstError) {
+          setApiError(firstError);
+        } else {
+          setApiError(null);
+        }
+      } finally {
+        uniqueTargets.forEach(key => inFlightResourcesRef.current.delete(key));
+        if (options?.showGlobalLoader) {
+          setApiLoading(false);
+        }
+      }
+    },
+    [toApiErrorInfo]
+  );
+
+  const fetchOptionalSecondaryResources = useCallback(async () => {
+    if (!apiConfig.isConfigured) return;
+    await Promise.allSettled([
+      erpApi.suppliers.list().then(data => setSuppliers(data)),
+      erpApi.fleet.listVehicles().then(data => setVehicles(data)),
+      erpApi.fleet.listMaintenances().then(data => setVehicleExpenses(data)),
+      erpApi.appointments.list().then(data => setAppointments(data)),
+      erpApi.settings.getCompany().then(data => {
+        if (data && typeof data === 'object') {
+          setCompanySettings(prev => ({ ...prev, ...data }));
+        }
+      })
+    ]);
+  }, []);
+
+  const refreshActiveModule = useCallback(async () => {
+    const targets = getResourcesForModule(activeModuleRef.current);
+    await fetchResources(targets, { showGlobalLoader: true, reason: 'manual' });
+  }, [fetchResources]);
+
+  const refreshAllResources = useCallback(async () => {
+    const allCore: ApiResourceKey[] = [
+      'serviceOrders',
+      'directSales',
+      'pdvSessions',
+      'pdvMovements',
+      'pdvReceipts',
+      'clients',
+      'products',
+      'stockMovements',
+      'generalExpenses',
+      'employees'
+    ];
+    await fetchResources(allCore, { showGlobalLoader: true, reason: 'mount' });
+    void fetchOptionalSecondaryResources();
+  }, [fetchResources, fetchOptionalSecondaryResources]);
+
+  const applyIdempotentWsEvent = useCallback(
+    (event: RealtimeChangeEvent) => {
+      if (event.resource === 'all') {
+        void fetchResources(getResourcesForModule(activeModuleRef.current), { reason: 'ws_event' });
+        return;
+      }
+
+      const payloadObj =
+        event.data && typeof event.data === 'object' && !Array.isArray(event.data)
+          ? (event.data as { id?: string })
+          : null;
+      const targetId = event.id || payloadObj?.id;
+
+      if (event.action === 'deleted' && targetId) {
+        switch (event.resource) {
+          case 'serviceOrders':
+            setServiceOrders(prev => prev.filter(item => item.id !== targetId));
+            return;
+          case 'directSales':
+            setDirectSales(prev => prev.filter(item => item.id !== targetId));
+            return;
+          case 'pdvSessions':
+            setCashSessions(prev => prev.filter(item => item.id !== targetId));
+            return;
+          case 'pdvMovements':
+            setCashMovements(prev => prev.filter(item => item.id !== targetId));
+            return;
+          case 'pdvReceipts':
+            setPaymentReceipts(prev => prev.filter(item => item.id !== targetId));
+            return;
+          case 'clients':
+            setClients(prev => prev.filter(item => item.id !== targetId));
+            return;
+          case 'products':
+            setProducts(prev => prev.filter(item => item.id !== targetId));
+            return;
+          case 'stockMovements':
+            setStockMovements(prev => prev.filter(item => item.id !== targetId));
+            return;
+          case 'generalExpenses':
+            setGeneralExpenses(prev => prev.filter(item => item.id !== targetId));
+            return;
+          case 'employees':
+            setEmployees(prev => prev.filter(item => item.id !== targetId));
+            return;
+        }
+      }
+
+      if ((event.action === 'created' || event.action === 'updated') && payloadObj && payloadObj.id) {
+        switch (event.resource) {
+          case 'serviceOrders':
+            setServiceOrders(prev => upsertById(prev, payloadObj as ServiceOrder));
+            return;
+          case 'directSales':
+            setDirectSales(prev => upsertById(prev, payloadObj as DirectSale));
+            return;
+          case 'pdvSessions':
+            setCashSessions(prev => upsertById(prev, payloadObj as CashRegisterSession));
+            return;
+          case 'pdvMovements':
+            setCashMovements(prev => upsertById(prev, payloadObj as CashRegisterMovement));
+            return;
+          case 'pdvReceipts':
+            setPaymentReceipts(prev => upsertById(prev, payloadObj as PaymentReceipt));
+            return;
+          case 'clients':
+            setClients(prev => upsertById(prev, payloadObj as Client));
+            return;
+          case 'products':
+            setProducts(prev => upsertById(prev, payloadObj as Product));
+            return;
+          case 'stockMovements':
+            setStockMovements(prev => upsertById(prev, payloadObj as StockMovement));
+            return;
+          case 'generalExpenses':
+            setGeneralExpenses(prev => upsertById(prev, payloadObj as GeneralExpense));
+            return;
+          case 'employees':
+            setEmployees(prev => upsertById(prev, payloadObj as Employee));
+            return;
+        }
+      }
+
+      void fetchResources([event.resource], { reason: 'ws_event' });
+    },
+    [fetchResources]
+  );
+
+  // Carga inicial da API REST
   useEffect(() => {
+    if (!apiConfig.isConfigured) return;
+    void refreshAllResources().finally(() => {
+      hasCompletedInitialLoadRef.current = true;
+    });
+  }, [refreshAllResources]);
+
+  // Revalidação silenciosa ao trocar de tela/módulo
+  useEffect(() => {
+    if (!apiConfig.isConfigured || !hasCompletedInitialLoadRef.current) return;
+    const targets = getResourcesForModule(activeModule);
+    if (targets.length > 0) {
+      void fetchResources(targets, { reason: 'tab_change' });
+    }
+  }, [activeModule, fetchResources]);
+
+  // Sincronização automática por foco/visibilidade, polling leve (tela ativa) e WebSocket/Socket.io
+  useEffect(() => {
+    if (!apiConfig.isConfigured) return;
+    const controller = createRealtimeSyncController({
+      pollIntervalMs: apiConfig.pollIntervalMs,
+      onSyncTrigger: (reason, explicitResources) => {
+        const targets = explicitResources || getResourcesForModule(activeModuleRef.current);
+        if (targets.length > 0) {
+          void fetchResources(targets, { reason });
+        }
+      },
+      onSocketEvent: (event) => {
+        applyIdempotentWsEvent(event);
+      }
+    });
+
+    controller.start();
+    return () => {
+      controller.stop();
+    };
+  }, [fetchResources, applyIdempotentWsEvent]);
+
+  // Sincronização legada Firestore apenas quando VITE_API_URL não está configurada
+  useEffect(() => {
+    if (apiConfig.isConfigured) return;
     let unsubscribeCloud: (() => void) | null = null;
     let cancelled = false;
 
     const startCloudSync = async () => {
       testFirestoreConnection();
 
-      // Se esta sessão executou a migração Zero Absoluto pela 1ª vez, limpa também a nuvem antes de assinar
       if (pendingCloudZeroPurge) {
         pendingCloudZeroPurge = false;
         await clearAllCloudCollections();
@@ -1276,6 +1300,7 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
 
   const updateCompanySettings = (settings: Partial<CompanySettings>) => {
     setCompanySettings(prev => ({ ...prev, ...settings }));
+    runOptionalApiMutation(() => erpApi.settings.updateCompany(settings));
     addAuditLog('Configuração da Empresa', 'Dados cadastrais e fiscais da empresa foram atualizados.');
   };
 
@@ -1534,7 +1559,6 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
         };
       }
 
-      broadcastSync('FULL');
       const finNote = sel.financial ? '' : ' Nenhum dado foi enviado para o Financeiro.';
       addAuditLog('Importação Seletiva de Backup', `Importados: ${importedSections.join(', ')}.${finNote}`);
       return {
@@ -1576,8 +1600,9 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
     setAuthUsers(initialAuthUsers);
     setSelectedMonthYear(getCurrentMonthYear());
     dismissedAutoExpenseIdsRef.current.clear();
-    clearAllCloudCollections();
-    broadcastSync('FULL');
+    if (!apiConfig.isConfigured) {
+      clearAllCloudCollections();
+    }
   };
 
   const loadDemoServiceOrdersData = (): { ordersAdded: number; receiptsAdded: number } => {
@@ -1610,16 +1635,17 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
     setAppointments(prev => mergeById(prev, demo.appointments));
     setSelectedMonthYear('2026-11');
 
-    demo.clients.forEach(c => syncClientToCloud(c));
-    demo.suppliers.forEach(s => syncSupplierToCloud(s));
-    demo.products.forEach(p => syncProductToCloud(p));
-    demo.serviceOrders.forEach(o => syncOrderToCloud(o));
-    demo.appointments.forEach(a => syncAppointmentToCloud(a));
-    demo.cashSessions.forEach(cs => syncCashSessionToCloud(cs));
-    demo.cashMovements.forEach(cm => syncCashMovementToCloud(cm));
-    demo.paymentReceipts.forEach(pr => syncPaymentReceiptToCloud(pr));
+    if (!apiConfig.isConfigured) {
+      demo.clients.forEach(c => syncClientToCloud(c));
+      demo.suppliers.forEach(s => syncSupplierToCloud(s));
+      demo.products.forEach(p => syncProductToCloud(p));
+      demo.serviceOrders.forEach(o => syncOrderToCloud(o));
+      demo.appointments.forEach(a => syncAppointmentToCloud(a));
+      demo.cashSessions.forEach(cs => syncCashSessionToCloud(cs));
+      demo.cashMovements.forEach(cm => syncCashMovementToCloud(cm));
+      demo.paymentReceipts.forEach(pr => syncPaymentReceiptToCloud(pr));
+    }
 
-    broadcastSync('FULL');
     addAuditLog(
       'Carga de Exemplos de O.S.',
       `Carregadas ${demo.serviceOrders.length} Ordens de Serviço de demonstração com custos, movimentações de estoque (entradas/saídas), despesas de viagem, caixa e recibos.`
@@ -1635,25 +1661,39 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       createdAt: new Date().toISOString()
     };
     setAppointments(prev => [newAppointment, ...prev]);
-    syncAppointmentToCloud(newAppointment);
+    if (apiConfig.isConfigured) {
+      runOptionalApiMutation(() => erpApi.appointments.create(newAppointment));
+    } else {
+      syncAppointmentToCloud(newAppointment);
+    }
     addAuditLog('Novo Agendamento', `Agendamento criado: ${item.title} (${item.type}) em ${item.startDate} às ${item.startTime}`);
   };
 
   const updateAppointment = (id: string, updates: Partial<CompanyAppointment>) => {
+    const stampedUpdates = { ...updates, updatedAt: new Date().toISOString() };
     setAppointments(prev => prev.map(a => {
       if (a.id === id) {
-        const updated = { ...a, ...updates, updatedAt: new Date().toISOString() };
-        syncAppointmentToCloud(updated);
+        const updated = { ...a, ...stampedUpdates };
+        if (!apiConfig.isConfigured) {
+          syncAppointmentToCloud(updated);
+        }
         return updated;
       }
       return a;
     }));
+    if (apiConfig.isConfigured) {
+      runOptionalApiMutation(() => erpApi.appointments.update(id, stampedUpdates));
+    }
     addAuditLog('Atualização de Agendamento', `Agendamento atualizado.`);
   };
 
   const deleteAppointment = (id: string) => {
     setAppointments(prev => prev.filter(a => a.id !== id));
-    deleteAppointmentFromCloud(id);
+    if (apiConfig.isConfigured) {
+      runOptionalApiMutation(() => erpApi.appointments.remove(id));
+    } else {
+      deleteAppointmentFromCloud(id);
+    }
     addAuditLog('Exclusão de Agendamento', `Agendamento excluído da agenda.`);
   };
 
@@ -1692,8 +1732,9 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       budgetPrefix: 'ORC-',
       budgetDigits: 0
     });
-    clearAllCloudCollections();
-    broadcastSync('FULL');
+    if (!apiConfig.isConfigured) {
+      clearAllCloudCollections();
+    }
   };
 
   // Live Lookups: ViaCEP
@@ -3006,7 +3047,15 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       createdAt: new Date().toISOString().split('T')[0]
     };
     setClients(prev => [newClient, ...prev]);
-    syncClientToCloud(newClient);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.clients.create(newClient),
+        () => setClients(prev => prev.filter(item => item.id !== newClient.id)),
+        (saved) => setClients(prev => prev.map(item => (item.id === newClient.id ? saved : item)))
+      );
+    } else {
+      syncClientToCloud(newClient);
+    }
     addAuditLog('Novo Cliente', `Cliente ${c.name} (${newClient.customerType === 'atacado' ? 'Atacadista' : 'Varejista'}) cadastrado no sistema.`);
     return newClient;
   };
@@ -3021,14 +3070,28 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
         return;
       }
     }
+    const previous = clients.find(c => c.id === id);
     setClients(prev => prev.map(c => {
       if (c.id === id) {
         const updated = { ...c, ...updates };
-        syncClientToCloud(updated);
+        if (!apiConfig.isConfigured) {
+          syncClientToCloud(updated);
+        }
         return updated;
       }
       return c;
     }));
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.clients.update(id, updates),
+        () => {
+          if (previous) {
+            setClients(prev => prev.map(c => (c.id === id ? previous : c)));
+          }
+        },
+        (saved) => setClients(prev => prev.map(c => (c.id === id ? { ...c, ...saved } : c)))
+      );
+    }
     addAuditLog('Edição de Cliente', `Cliente ID ${id} atualizado.`);
   };
 
@@ -3038,8 +3101,16 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       addAuditLog('Bloqueio de Segurança', `Tentativa de exclusão de cliente pelo perfil ${currentUser?.role} bloqueada.`);
       return;
     }
+    const snapshot = clients;
     setClients(prev => prev.filter(c => c.id !== id));
-    deleteClientFromCloud(id);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.clients.remove(id),
+        () => setClients(snapshot)
+      );
+    } else {
+      deleteClientFromCloud(id);
+    }
     addAuditLog('Exclusão de Cliente', `Cliente ID ${id} removido.`);
   };
 
@@ -3050,7 +3121,11 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       id: `sup-${Date.now()}`
     };
     setSuppliers(prev => [newSup, ...prev]);
-    syncSupplierToCloud(newSup);
+    if (apiConfig.isConfigured) {
+      runOptionalApiMutation(() => erpApi.suppliers.create(newSup));
+    } else {
+      syncSupplierToCloud(newSup);
+    }
     addAuditLog('Novo Fornecedor', `Fornecedor ${s.name} cadastrado.`);
   };
 
@@ -3058,16 +3133,25 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
     setSuppliers(prev => prev.map(s => {
       if (s.id === id) {
         const updated = { ...s, ...updates };
-        syncSupplierToCloud(updated);
+        if (!apiConfig.isConfigured) {
+          syncSupplierToCloud(updated);
+        }
         return updated;
       }
       return s;
     }));
+    if (apiConfig.isConfigured) {
+      runOptionalApiMutation(() => erpApi.suppliers.update(id, updates));
+    }
   };
 
   const deleteSupplier = (id: string) => {
     setSuppliers(prev => prev.filter(s => s.id !== id));
-    deleteSupplierFromCloud(id);
+    if (apiConfig.isConfigured) {
+      runOptionalApiMutation(() => erpApi.suppliers.remove(id));
+    } else {
+      deleteSupplierFromCloud(id);
+    }
   };
 
   // Product Taxonomies CRUD & Management (Categorias, Subcategorias, Marcas, Tags)
@@ -3281,7 +3365,15 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       id: `prod-${Date.now()}`
     };
     setProducts(prev => [newProd, ...prev]);
-    syncProductToCloud(newProd);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.stock.createProduct(newProd),
+        () => setProducts(prev => prev.filter(item => item.id !== newProd.id)),
+        (saved) => setProducts(prev => prev.map(item => (item.id === newProd.id ? saved : item)))
+      );
+    } else {
+      syncProductToCloud(newProd);
+    }
 
     // Auto-adiciona na lista de taxonomias salvas se forem novas
     if (p.category && !productCategories.includes(p.category)) {
@@ -3303,14 +3395,28 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
   };
 
   const updateProduct = (id: string, updates: Partial<Product>) => {
+    const previous = products.find(p => p.id === id);
     setProducts(prev => prev.map(p => {
       if (p.id === id) {
         const updated = { ...p, ...updates };
-        syncProductToCloud(updated);
+        if (!apiConfig.isConfigured) {
+          syncProductToCloud(updated);
+        }
         return updated;
       }
       return p;
     }));
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.stock.updateProduct(id, updates),
+        () => {
+          if (previous) {
+            setProducts(prev => prev.map(p => (p.id === id ? previous : p)));
+          }
+        },
+        (saved) => setProducts(prev => prev.map(p => (p.id === id ? { ...p, ...saved } : p)))
+      );
+    }
 
     // Auto-adiciona na lista de taxonomias salvas
     if (updates.category && !productCategories.includes(updates.category)) {
@@ -3328,26 +3434,53 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
   };
 
   const deleteProduct = (id: string) => {
+    const snapshot = products;
     setProducts(prev => prev.filter(p => p.id !== id));
-    deleteProductFromCloud(id);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.stock.removeProduct(id),
+        () => setProducts(snapshot)
+      );
+    } else {
+      deleteProductFromCloud(id);
+    }
   };
 
   const addStockMovement = (m: Omit<StockMovement, 'id' | 'date'>) => {
     const newMove: StockMovement = {
       ...m,
-      id: `sm-${Date.now()}`,
+      id: `sm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       date: new Date().toISOString().split('T')[0]
     };
+    const matchedProduct = products.find(p => p.id === m.productId || p.name === m.productName);
+    const delta = (m.type.startsWith('entrada') || m.type === 'ajuste') ? m.quantity : -m.quantity;
+    const nextStock = matchedProduct ? Math.max(0, matchedProduct.currentStock + delta) : undefined;
+
     setStockMovements(prev => [newMove, ...prev]);
 
     // Adjust current stock
     setProducts(prev => prev.map(p => {
       if (p.id === m.productId || p.name === m.productName) {
-        const delta = (m.type.startsWith('entrada') || m.type === 'ajuste') ? m.quantity : -m.quantity;
         return { ...p, currentStock: Math.max(0, p.currentStock + delta) };
       }
       return p;
     }));
+
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.stock.createMovement(newMove),
+        () => {
+          setStockMovements(prev => prev.filter(item => item.id !== newMove.id));
+          if (matchedProduct) {
+            setProducts(prev => prev.map(p => (p.id === matchedProduct.id ? matchedProduct : p)));
+          }
+        },
+        (saved) => setStockMovements(prev => prev.map(item => (item.id === newMove.id ? saved : item)))
+      );
+      if (matchedProduct && nextStock !== undefined) {
+        runApiMutation(() => erpApi.stock.updateProduct(matchedProduct.id, { currentStock: nextStock }));
+      }
+    }
   };
 
   const updateCardRate = (brand: CardMachineRate['brand'], updates: Partial<CardMachineRate>) => {
@@ -3619,7 +3752,15 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       code
     };
     setServiceOrders(prev => [newOrder, ...prev]);
-    syncOrderToCloud(newOrder);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.serviceOrders.create(newOrder),
+        () => setServiceOrders(prev => prev.filter(item => item.id !== newOrder.id)),
+        (saved) => setServiceOrders(prev => prev.map(item => (item.id === newOrder.id ? saved : item)))
+      );
+    } else {
+      syncOrderToCloud(newOrder);
+    }
 
     // Advance sequence number
     if (isBudget) {
@@ -3667,11 +3808,24 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
     setServiceOrders(prev => prev.map(o => {
       if (o.id === id) {
         const updated = { ...o, ...updates };
-        syncOrderToCloud(updated);
+        if (!apiConfig.isConfigured) {
+          syncOrderToCloud(updated);
+        }
         return updated;
       }
       return o;
     }));
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.serviceOrders.update(id, updates),
+        () => {
+          if (targetOrder) {
+            setServiceOrders(prev => prev.map(o => (o.id === id ? targetOrder : o)));
+          }
+        },
+        (saved) => setServiceOrders(prev => prev.map(o => (o.id === id ? { ...o, ...saved } : o)))
+      );
+    }
     addAuditLog('Atualização de OS', `OS ID ${id} atualizada com status ${updates.status || 'modificado'}.`);
   };
 
@@ -3682,8 +3836,16 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       addAuditLog('Bloqueio de Segurança', `Tentativa de exclusão de OS pelo perfil ${currentUser?.role} bloqueada.`);
       return;
     }
+    const snapshot = serviceOrders;
     setServiceOrders(prev => prev.filter(o => o.id !== id));
-    deleteOrderFromCloud(id);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.serviceOrders.remove(id),
+        () => setServiceOrders(snapshot)
+      );
+    } else {
+      deleteOrderFromCloud(id);
+    }
     addAuditLog('Exclusão de OS', `OS ID ${id} removida.`);
   };
 
@@ -3741,7 +3903,15 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
         paymentStatus: target.paymentStatus || 'pendente'
       };
       setDirectSales(prev => [newSale, ...prev]);
-      syncDirectSaleToCloud(newSale);
+      if (apiConfig.isConfigured) {
+        runApiMutation(
+          () => erpApi.directSales.create(newSale),
+          () => setDirectSales(prev => prev.filter(s => s.id !== newSale.id)),
+          (saved) => setDirectSales(prev => prev.map(s => (s.id === newSale.id ? saved : s)))
+        );
+      } else {
+        syncDirectSaleToCloud(newSale);
+      }
       updateServiceOrder(orderId, { status: 'entregue_finalizada' });
       addAuditLog('Conversão para Venda', `Orçamento ${target.code} convertido na Venda Direta ${saleCode}.`);
     }
@@ -3760,7 +3930,15 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       code
     };
     setDirectSales(prev => [newSale, ...prev]);
-    syncDirectSaleToCloud(newSale);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.directSales.create(newSale),
+        () => setDirectSales(prev => prev.filter(item => item.id !== newSale.id)),
+        (saved) => setDirectSales(prev => prev.map(item => (item.id === newSale.id ? saved : item)))
+      );
+    } else {
+      syncDirectSaleToCloud(newSale);
+    }
 
     // Deduce stock
     sale.items.forEach(it => {
@@ -3780,14 +3958,28 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
   };
 
   const updateDirectSale = (id: string, updates: Partial<DirectSale>) => {
+    const previous = directSales.find(s => s.id === id);
     setDirectSales(prev => prev.map(s => {
       if (s.id === id) {
         const updated = { ...s, ...updates };
-        syncDirectSaleToCloud(updated);
+        if (!apiConfig.isConfigured) {
+          syncDirectSaleToCloud(updated);
+        }
         return updated;
       }
       return s;
     }));
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.directSales.update(id, updates),
+        () => {
+          if (previous) {
+            setDirectSales(prev => prev.map(s => (s.id === id ? previous : s)));
+          }
+        },
+        (saved) => setDirectSales(prev => prev.map(s => (s.id === id ? { ...s, ...saved } : s)))
+      );
+    }
   };
 
   const authorizePdvSaleDelete = (password: string) => {
@@ -3840,8 +4032,18 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       cancelReason: cleanReason
     };
 
+    const updatedMovesToSync: CashRegisterMovement[] = [];
+    const updatedReceiptsToSync: PaymentReceipt[] = [];
+
     setDirectSales(prev => prev.map(s => (s.id === id ? cancelledSale : s)));
-    syncDirectSaleToCloud(cancelledSale);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.directSales.update(id, cancelledSale),
+        () => setDirectSales(prev => prev.map(s => (s.id === id ? sale : s)))
+      );
+    } else {
+      syncDirectSaleToCloud(cancelledSale);
+    }
 
     // Estornar estoque dos itens vendidos
     (sale.items || []).forEach(it => {
@@ -3869,7 +4071,10 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
             cancelledBy: operatorName,
             cancelReason: cleanReason
           };
-          syncCashMovementToCloud(updatedMove);
+          updatedMovesToSync.push(updatedMove);
+          if (!apiConfig.isConfigured) {
+            syncCashMovementToCloud(updatedMove);
+          }
           return updatedMove;
         }
         return m;
@@ -3886,12 +4091,24 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
             cancelledBy: operatorName,
             cancelReason: cleanReason
           };
-          syncPaymentReceiptToCloud(updatedReceipt);
+          updatedReceiptsToSync.push(updatedReceipt);
+          if (!apiConfig.isConfigured) {
+            syncPaymentReceiptToCloud(updatedReceipt);
+          }
           return updatedReceipt;
         }
         return r;
       })
     );
+
+    if (apiConfig.isConfigured) {
+      updatedMovesToSync.forEach(m => {
+        runApiMutation(() => erpApi.pdv.updateMovement(m.id, m));
+      });
+      updatedReceiptsToSync.forEach(r => {
+        runApiMutation(() => erpApi.pdv.updateReceipt(r.id, r));
+      });
+    }
 
     addAuditLog(
       'Cancelamento de Venda PDV',
@@ -3901,6 +4118,10 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
 
   const deleteDirectSale = (id: string, authorizedByName?: string) => {
     const sale = directSales.find(s => s.id === id);
+    const salesSnapshot = directSales;
+    const movementsSnapshot = cashMovements;
+    const receiptsSnapshot = paymentReceipts;
+
     if (sale && sale.status !== 'cancelada') {
       (sale.items || []).forEach(it => {
         if (it.quantity > 0) {
@@ -3921,16 +4142,39 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
     const linkedReceipts = paymentReceipts.filter(r => r.sourceType === 'venda' && r.sourceId === id);
 
     setDirectSales(prev => prev.filter(s => s.id !== id));
-    deleteDirectSaleFromCloud(id);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.directSales.remove(id),
+        () => {
+          setDirectSales(salesSnapshot);
+          setCashMovements(movementsSnapshot);
+          setPaymentReceipts(receiptsSnapshot);
+        }
+      );
+    } else {
+      deleteDirectSaleFromCloud(id);
+    }
 
     if (linkedMovements.length > 0) {
       setCashMovements(prev => prev.filter(m => !(m.sourceType === 'venda' && m.sourceId === id)));
-      linkedMovements.forEach(m => deleteCashMovementFromCloud(m.id));
+      linkedMovements.forEach(m => {
+        if (apiConfig.isConfigured) {
+          runApiMutation(() => erpApi.pdv.removeMovement(m.id));
+        } else {
+          deleteCashMovementFromCloud(m.id);
+        }
+      });
     }
 
     if (linkedReceipts.length > 0) {
       setPaymentReceipts(prev => prev.filter(r => !(r.sourceType === 'venda' && r.sourceId === id)));
-      linkedReceipts.forEach(r => deletePaymentReceiptFromCloud(r.id));
+      linkedReceipts.forEach(r => {
+        if (apiConfig.isConfigured) {
+          runApiMutation(() => erpApi.pdv.removeReceipt(r.id));
+        } else {
+          deletePaymentReceiptFromCloud(r.id);
+        }
+      });
     }
 
     if (sale) {
@@ -3979,8 +4223,21 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
 
     setCashSessions(prev => [newSession, ...prev]);
     setCashMovements(prev => [openingMovement, ...prev]);
-    syncCashSessionToCloud(newSession);
-    syncCashMovementToCloud(openingMovement);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.pdv.createSession(newSession),
+        () => setCashSessions(prev => prev.filter(s => s.id !== newSession.id)),
+        (saved) => setCashSessions(prev => prev.map(s => (s.id === newSession.id ? saved : s)))
+      );
+      runApiMutation(
+        () => erpApi.pdv.createMovement(openingMovement),
+        () => setCashMovements(prev => prev.filter(m => m.id !== openingMovement.id)),
+        (saved) => setCashMovements(prev => prev.map(m => (m.id === openingMovement.id ? saved : m)))
+      );
+    } else {
+      syncCashSessionToCloud(newSession);
+      syncCashMovementToCloud(openingMovement);
+    }
     addAuditLog('Abertura de Caixa PDV', `Caixa ${sessionCode} (${newSession.terminalName}) aberto com fundo de ${newSession.openingBalance.toFixed(2)}.`);
     return newSession;
   };
@@ -4039,8 +4296,19 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
 
     setCashSessions(prev => prev.map(s => s.id === sessionId ? updatedSession : s));
     setCashMovements(prev => [closingMove, ...prev]);
-    syncCashSessionToCloud(updatedSession);
-    syncCashMovementToCloud(closingMove);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.pdv.updateSession(sessionId, updatedSession),
+        () => setCashSessions(prev => prev.map(s => (s.id === sessionId ? targetSession : s)))
+      );
+      runApiMutation(
+        () => erpApi.pdv.createMovement(closingMove),
+        () => setCashMovements(prev => prev.filter(m => m.id !== closingMove.id))
+      );
+    } else {
+      syncCashSessionToCloud(updatedSession);
+      syncCashMovementToCloud(closingMove);
+    }
     addAuditLog('Fechamento de Caixa PDV', `Caixa ${targetSession.code} fechado. Esperado em dinheiro: R$ ${expectedCash.toFixed(2)} | Contado: R$ ${counted.toFixed(2)}.`);
   };
 
@@ -4070,7 +4338,15 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       createdAt: new Date().toISOString()
     };
     setCashMovements(prev => [movement, ...prev]);
-    syncCashMovementToCloud(movement);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.pdv.createMovement(movement),
+        () => setCashMovements(prev => prev.filter(m => m.id !== movement.id)),
+        (saved) => setCashMovements(prev => prev.map(m => (m.id === movement.id ? saved : m)))
+      );
+    } else {
+      syncCashMovementToCloud(movement);
+    }
     addAuditLog(
       type === 'suprimento' ? 'Suprimento de Caixa' : 'Sangria de Caixa',
       `${movement.description} - Valor: R$ ${cleanAmount.toFixed(2)}`
@@ -4394,9 +4670,22 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
     };
 
     setCashMovements(prev => [movement, ...prev]);
-    syncCashMovementToCloud(movement);
     setPaymentReceipts(prev => [receipt, ...prev]);
-    syncPaymentReceiptToCloud(receipt);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.pdv.createMovement(movement),
+        () => setCashMovements(prev => prev.filter(m => m.id !== movement.id)),
+        (saved) => setCashMovements(prev => prev.map(m => (m.id === movement.id ? saved : m)))
+      );
+      runApiMutation(
+        () => erpApi.pdv.createReceipt(receipt),
+        () => setPaymentReceipts(prev => prev.filter(r => r.id !== receipt.id)),
+        (saved) => setPaymentReceipts(prev => prev.map(r => (r.id === receipt.id ? saved : r)))
+      );
+    } else {
+      syncCashMovementToCloud(movement);
+      syncPaymentReceiptToCloud(receipt);
+    }
 
     if (!params.suppressAutoModal) {
       setActiveReceiptModal(receipt);
@@ -4655,9 +4944,22 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
     };
 
     setCashMovements(prev => [movement, ...prev]);
-    syncCashMovementToCloud(movement);
     setPaymentReceipts(prev => [receipt, ...prev]);
-    syncPaymentReceiptToCloud(receipt);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.pdv.createMovement(movement),
+        () => setCashMovements(prev => prev.filter(m => m.id !== movement.id)),
+        (saved) => setCashMovements(prev => prev.map(m => (m.id === movement.id ? saved : m)))
+      );
+      runApiMutation(
+        () => erpApi.pdv.createReceipt(receipt),
+        () => setPaymentReceipts(prev => prev.filter(r => r.id !== receipt.id)),
+        (saved) => setPaymentReceipts(prev => prev.map(r => (r.id === receipt.id ? saved : r)))
+      );
+    } else {
+      syncCashMovementToCloud(movement);
+      syncPaymentReceiptToCloud(receipt);
+    }
 
     if (!params.suppressAutoModal) {
       setPendingReceiptPrompt({
@@ -4789,7 +5091,15 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
     };
 
     setPaymentReceipts(prev => [receipt, ...prev]);
-    syncPaymentReceiptToCloud(receipt);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.pdv.createReceipt(receipt),
+        () => setPaymentReceipts(prev => prev.filter(r => r.id !== receipt.id)),
+        (saved) => setPaymentReceipts(prev => prev.map(r => (r.id === receipt.id ? saved : r)))
+      );
+    } else {
+      syncPaymentReceiptToCloud(receipt);
+    }
 
     setPendingReceiptPrompt({
       receipt,
@@ -4811,20 +5121,46 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       id: `ge-${Date.now()}`
     };
     setGeneralExpenses(prev => [newExp, ...prev]);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.financial.createExpense(newExp),
+        () => setGeneralExpenses(prev => prev.filter(item => item.id !== newExp.id)),
+        (saved) => setGeneralExpenses(prev => prev.map(item => (item.id === newExp.id ? saved : item)))
+      );
+    }
     addAuditLog('Nova Despesa', `Despesa de R$ ${exp.cost.toFixed(2)} lançada (${exp.description}).`);
   };
 
   const dismissedAutoExpenseIdsRef = React.useRef<Set<string>>(new Set());
 
   const updateGeneralExpense = (id: string, updates: Partial<GeneralExpense>) => {
+    const previous = generalExpenses.find(e => e.id === id);
     setGeneralExpenses(prev => prev.map(e => e.id === id ? { ...e, ...updates } : e));
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.financial.updateExpense(id, updates),
+        () => {
+          if (previous) {
+            setGeneralExpenses(prev => prev.map(e => (e.id === id ? previous : e)));
+          }
+        },
+        (saved) => setGeneralExpenses(prev => prev.map(e => (e.id === id ? { ...e, ...saved } : e)))
+      );
+    }
   };
 
   const deleteGeneralExpense = (id: string) => {
     if (id.startsWith('auto-')) {
       dismissedAutoExpenseIdsRef.current.add(id);
     }
+    const snapshot = generalExpenses;
     setGeneralExpenses(prev => prev.filter(e => e.id !== id));
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.financial.removeExpense(id),
+        () => setGeneralExpenses(snapshot)
+      );
+    }
   };
 
   const addVehicleExpense = (vexp: Omit<VehicleMaintenance, 'id'>) => {
@@ -4833,6 +5169,7 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       id: `vm-${Date.now()}`
     };
     setVehicleExpenses(prev => [newVexp, ...prev]);
+    runOptionalApiMutation(() => erpApi.fleet.createMaintenance(newVexp));
 
     if (vexp.kmAtService) {
       setVehicles(prev => prev.map(v => {
@@ -4846,6 +5183,7 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
 
   const deleteVehicleExpense = (id: string) => {
     setVehicleExpenses(prev => prev.filter(v => v.id !== id));
+    runOptionalApiMutation(() => erpApi.fleet.removeMaintenance(id));
   };
 
   const addVehicle = (veh: Omit<Vehicle, 'id'>) => {
@@ -4854,14 +5192,17 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       id: `veh-${Date.now()}`
     };
     setVehicles(prev => [...prev, newVeh]);
+    runOptionalApiMutation(() => erpApi.fleet.createVehicle(newVeh));
   };
 
   const updateVehicle = (id: string, updates: Partial<Vehicle>) => {
     setVehicles(prev => prev.map(v => v.id === id ? { ...v, ...updates } : v));
+    runOptionalApiMutation(() => erpApi.fleet.updateVehicle(id, updates));
   };
 
   const deleteVehicle = (id: string) => {
     setVehicles(prev => prev.filter(v => v.id !== id));
+    runOptionalApiMutation(() => erpApi.fleet.removeVehicle(id));
   };
 
   const addEmployee = (emp: Omit<Employee, 'id'>) => {
@@ -4870,14 +5211,40 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
       id: `emp-${Date.now()}`
     };
     setEmployees(prev => [...prev, newEmp]);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.employees.create(newEmp),
+        () => setEmployees(prev => prev.filter(item => item.id !== newEmp.id)),
+        (saved) => setEmployees(prev => prev.map(item => (item.id === newEmp.id ? saved : item)))
+      );
+    }
   };
 
   const updateEmployee = (id: string, updates: Partial<Employee>) => {
+    const previous = employees.find(e => e.id === id);
     setEmployees(prev => prev.map(e => e.id === id ? { ...e, ...updates } : e));
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.employees.update(id, updates),
+        () => {
+          if (previous) {
+            setEmployees(prev => prev.map(e => (e.id === id ? previous : e)));
+          }
+        },
+        (saved) => setEmployees(prev => prev.map(e => (e.id === id ? { ...e, ...saved } : e)))
+      );
+    }
   };
 
   const deleteEmployee = (id: string) => {
+    const snapshot = employees;
     setEmployees(prev => prev.filter(e => e.id !== id));
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.employees.remove(id),
+        () => setEmployees(snapshot)
+      );
+    }
   };
 
   const addAuthUser = (user: Omit<AuthUser, 'id'>) => {
@@ -5362,17 +5729,28 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
   };
 
   const toggleGeneralExpensePayment = (id: string) => {
+    const previous = generalExpenses.find(e => e.id === id);
+    if (!previous) return;
+    const nextPaid = !previous.isPaid;
+    const paymentDate = nextPaid ? new Date().toISOString().split('T')[0] : undefined;
+
     setGeneralExpenses(prev => prev.map(e => {
       if (e.id === id) {
-        const nextPaid = !e.isPaid;
-        return { 
-          ...e, 
-          isPaid: nextPaid, 
-          paymentDate: nextPaid ? new Date().toISOString().split('T')[0] : undefined 
+        return {
+          ...e,
+          isPaid: nextPaid,
+          paymentDate
         };
       }
       return e;
     }));
+
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.financial.updateExpense(id, { isPaid: nextPaid, paymentDate }),
+        () => setGeneralExpenses(prev => prev.map(e => (e.id === id ? previous : e)))
+      );
+    }
   };
 
   const applyBulkMarginsToAllProducts = (retailMargin = 55, wholesaleMargin = 35) => {
@@ -5550,6 +5928,15 @@ const broadcastSync = (type: 'KEY' | 'FULL', key?: string) => {
   return (
     <AppContext.Provider
       value={{
+        activeModule,
+        setActiveModule,
+        isRestApiEnabled,
+        apiLoading,
+        apiError,
+        clearApiError,
+        resourceStates,
+        refreshActiveModule,
+        refreshAllResources,
         currentUser,
         isAuthenticated: !!currentUser,
         login,
