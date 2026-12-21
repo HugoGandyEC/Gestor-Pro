@@ -653,35 +653,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const login = (identifier: string, pass?: string) => {
     const cleanId = identifier.trim().toLowerCase();
+    const providedPass = (pass || '').trim();
     if (!cleanId) {
       return { success: false, message: 'Informe seu usuário ou e-mail cadastrado.' };
     }
 
     // 1. Usuários Cadastrados do Sistema
     const foundAuth = authUsers.find(
-      u => u.username.toLowerCase() === cleanId || 
-           u.email.toLowerCase() === cleanId
+      u => u.username.toLowerCase() === cleanId ||
+           u.email.toLowerCase() === cleanId ||
+           (cleanId === 'administrador' && u.username.toLowerCase() === 'admin')
     );
     if (foundAuth) {
       if (foundAuth.active === false) {
         return { success: false, message: 'Este usuário está inativo. Contate o administrador.' };
       }
-      if (foundAuth.password && pass && foundAuth.password !== pass) {
+      if (foundAuth.password && foundAuth.password.trim().length > 0 && foundAuth.password !== providedPass) {
         return { success: false, message: 'Senha incorreta para este usuário.' };
       }
-      setCurrentUser(foundAuth);
+      const { password: _hidden, ...safeAuthUser } = foundAuth;
+      setCurrentUser(safeAuthUser as AuthUser);
       setCurrentRole(foundAuth.role);
       return { success: true };
     }
 
     // 2. Cliente com acesso ao portal
-    const matchedClient = clients.find(c => 
+    const matchedClient = clients.find(c =>
       (c.portalUsername && c.portalUsername.toLowerCase() === cleanId) ||
       (c.email && c.email.toLowerCase() === cleanId) ||
       (c.document && c.document.replace(/\D/g, '') === cleanId.replace(/\D/g, ''))
     );
     if (matchedClient) {
-      if (matchedClient.portalPassword && pass && matchedClient.portalPassword !== pass) {
+      if (matchedClient.portalPassword && matchedClient.portalPassword.trim().length > 0 && matchedClient.portalPassword !== providedPass) {
         return { success: false, message: 'Senha incorreta para a conta do cliente.' };
       }
       const clientUser: AuthUser = {
@@ -699,8 +702,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     // 3. Funcionário ou Técnico cadastrado
-    const matchedEmp = employees.find(e => 
-      (e.email && e.email.toLowerCase() === cleanId) || 
+    const matchedEmp = employees.find(e =>
+      (e.email && e.email.toLowerCase() === cleanId) ||
       e.name.toLowerCase() === cleanId
     );
     if (matchedEmp) {
@@ -719,40 +722,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: true };
     }
 
-    // 4. Suporte a login administrativo web ("admin")
-    if (cleanId === 'admin' || cleanId === 'administrador') {
-      const adminUser: AuthUser = {
-        id: 'usr-admin',
-        username: 'admin',
-        name: 'Administrador do Sistema',
-        email: 'admin@gestaopro.com.br',
-        role: 'admin',
-        roleBadge: 'Administrador Geral',
-        employeeId: 'emp-admin'
-      };
-      setCurrentUser(adminUser);
-      setCurrentRole('admin');
-      return { success: true };
-    }
-
-    // 5. Suporte a novo acesso corporativo
-    if (cleanId.length >= 3) {
-      const fallbackUser: AuthUser = {
-        id: `usr-custom-${Date.now()}`,
-        username: cleanId,
-        name: identifier,
-        email: `${cleanId}@gestaopro.com.br`,
-        role: 'admin',
-        roleBadge: 'Administrador Web'
-      };
-      setCurrentUser(fallbackUser);
-      setCurrentRole('admin');
-      return { success: true };
-    }
-
-    return { 
-      success: false, 
-      message: 'Credenciais inválidas. Verifique o usuário ou entre em contato com o suporte.' 
+    return {
+      success: false,
+      message: 'Usuário não encontrado ou credenciais inválidas. Solicite o cadastro ao administrador.'
     };
   };
 

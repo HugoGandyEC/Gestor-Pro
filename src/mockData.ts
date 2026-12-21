@@ -249,7 +249,7 @@ export const initialCompanySettings: CompanySettings = {
   state: '',
   taxRegime: 'simples_nacional',
   defaultWarrantyTerms: 'Garantia legal de 90 dias para mão de obra conforme Código de Defesa do Consumidor (Art. 26, II). Equipamentos e peças possuem garantia do fabricante conforme certificado de garantia fornecido com o produto.',
-  fiscalEnvironment: 'homologacao',
+  fiscalEnvironment: 'producao',
   standardVisitFee: 0,
   sequenceSettings: initialSequenceSettings,
   logoUrl: '',

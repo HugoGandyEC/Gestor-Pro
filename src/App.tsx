@@ -10,6 +10,7 @@ import { OsPaymentReceiptPromptModal } from './components/OsPaymentReceiptPrompt
 import { LoginView } from './components/LoginView';
 import { SystemFooter } from './components/SystemFooter';
 import { ApiFeedbackBanner } from './components/ApiFeedbackBanner';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   DashboardView,
   GoogleCalendarView,
@@ -322,8 +323,10 @@ const AppContent: React.FC = () => {
 
 export default function App() {
   return (
-    <AppProvider>
-      <AppContent />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <AppContent />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }
