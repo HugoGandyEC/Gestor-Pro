@@ -3,6 +3,8 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { closeMysqlPool, isMysqlConfigured, pingMysql } from './server/db.ts';
+import { createMysqlApiRouter } from './server/routes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,7 +21,7 @@ async function startServer() {
 
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   // Cabeçalhos básicos de segurança compatíveis com execução em iframe e PWA
   app.use((_req: Request, res: Response, next: NextFunction) => {
@@ -29,15 +31,25 @@ async function startServer() {
     next();
   });
 
-  // Endpoint de saúde para monitoramento em produção (Cloud Run, VPS, Nginx, PM2, Docker)
-  app.get('/api/health', (_req: Request, res: Response) => {
+  // Endpoint de saúde para monitoramento em produção (VPS, Nginx, PM2, Docker, Cloud Run)
+  app.get('/api/health', async (_req: Request, res: Response) => {
+    const configured = isMysqlConfigured();
+    const connected = configured ? await pingMysql() : false;
     res.status(200).json({
       status: 'ok',
       mode: useProductionAssets ? 'production' : 'development',
+      database: {
+        driver: 'mysql',
+        configured,
+        connected
+      },
       uptimeSeconds: Math.floor(process.uptime()),
       timestamp: new Date().toISOString()
     });
   });
+
+  // API REST oficial persistida no MySQL local
+  app.use('/api', createMysqlApiRouter());
 
   // Qualquer rota /api/* inexistente retorna JSON 404 em vez de HTML
   app.use('/api', (_req: Request, res: Response) => {
@@ -96,12 +108,16 @@ async function startServer() {
 
   const server = app.listen(PORT, HOST, () => {
     const modeLabel = useProductionAssets ? 'PRODUÇÃO (dist/)' : 'DESENVOLVIMENTO (Vite)';
-    console.log(`[FIRE GESTÃO] Servidor ativo em http://${HOST}:${PORT} — Modo: ${modeLabel}`);
+    const dbLabel = isMysqlConfigured() ? 'MySQL Local configurado' : 'MySQL não configurado no .env';
+    console.log(`[FIRE GESTÃO] Servidor ativo em http://${HOST}:${PORT} — Modo: ${modeLabel} — Banco: ${dbLabel}`);
   });
 
   const shutdown = (signal: string) => {
     console.log(`[FIRE GESTÃO] Encerrando servidor (${signal})...`);
-    server.close(() => {
+    server.close(async () => {
+      try {
+        await closeMysqlPool();
+      } catch {}
       process.exit(0);
     });
     setTimeout(() => process.exit(1), 8000).unref();

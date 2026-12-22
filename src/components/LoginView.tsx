@@ -50,19 +50,22 @@ export const LoginView: React.FC = () => {
     companySettings.phone || ''
   ].filter(Boolean);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
     setInfoMessage('');
     setIsSubmitting(true);
 
-    setTimeout(() => {
-      const res = login(username, password);
+    try {
+      const res = await login(username, password);
       if (!res.success) {
         setErrorMessage(res.message || 'Usuário ou senha incorretos.');
         setIsSubmitting(false);
       }
-    }, 250);
+    } catch {
+      setErrorMessage('Falha ao autenticar no servidor. Verifique sua conexão.');
+      setIsSubmitting(false);
+    }
   };
 
   return (

@@ -1,4 +1,5 @@
 import type {
+  AuthUser,
   CashRegisterMovement,
   CashRegisterSession,
   Client,
@@ -15,6 +16,32 @@ import type {
   Vehicle,
   VehicleMaintenance
 } from '../types';
+
+export type AppStateStoreKey =
+  | 'company_settings'
+  | 'supplier_product_mappings'
+  | 'stock_import_records'
+  | 'service_catalog'
+  | 'checklist_templates'
+  | 'warranty_policies'
+  | 'card_operators'
+  | 'card_rates'
+  | 'sequence_settings'
+  | 'setup_costs'
+  | 'customer_tickets'
+  | 'audit_logs'
+  | 'product_taxonomies'
+  | 'pagbank_transactions';
+
+export interface ApiHealthStatus {
+  status: string;
+  mode?: string;
+  database?: {
+    driver: string;
+    configured: boolean;
+    connected: boolean;
+  };
+}
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -138,21 +165,28 @@ const envPollIntervalMs = parsePollIntervalMs(
   import.meta.env.VITE_API_POLL_INTERVAL_MS as string | undefined
 );
 
-// Token em memória (nunca salvo em localStorage ou sessionStorage)
+// URL base e token em memória (nunca salvos em localStorage ou sessionStorage)
+let runtimeBaseUrl: string = envBaseUrl;
 let runtimeApiToken: string = envApiToken;
 
 export const apiConfig = {
-  baseUrl: envBaseUrl,
+  get baseUrl(): string {
+    return runtimeBaseUrl;
+  },
   wsUrl: envWsUrl,
   pollIntervalMs: envPollIntervalMs,
   defaultTimeoutMs: 15000,
   get isConfigured(): boolean {
-    return Boolean(this.baseUrl);
+    return Boolean(runtimeBaseUrl);
   },
   get hasToken(): boolean {
     return Boolean(runtimeApiToken);
   }
 };
+
+export function setRuntimeApiBaseUrl(url: string | null | undefined): void {
+  runtimeBaseUrl = sanitizeBaseUrl(url || '');
+}
 
 export function setRuntimeApiToken(token: string | null | undefined): void {
   runtimeApiToken = (token || '').trim();
@@ -683,6 +717,69 @@ export const erpApi = {
     async updateCompany(payload: Partial<CompanySettings>): Promise<CompanySettings> {
       const res = await apiClient.put<unknown>('/configuracoes/empresa', payload);
       return unwrapItemPayload<CompanySettings>(res, payload as CompanySettings);
+    }
+  },
+
+  // Saúde do servidor e detecção automática de MySQL local
+  async health(): Promise<ApiHealthStatus | null> {
+    try {
+      const healthUrl = apiConfig.baseUrl ? `${apiConfig.baseUrl}/health` : '/api/health';
+      const response = await fetch(healthUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' }
+      });
+      if (!response.ok) return null;
+      const data = await response.json();
+      return data && typeof data === 'object' ? (data as ApiHealthStatus) : null;
+    } catch {
+      return null;
+    }
+  },
+
+  // Autenticação contra MySQL local (scrypt + sessão Bearer em memória)
+  auth: {
+    async login(identifier: string, password: string): Promise<{ token: string; user: AuthUser }> {
+      const res = await apiClient.post<{ token: string; user: AuthUser }>('/auth/login', {
+        identifier,
+        password
+      });
+      return res;
+    },
+    async logout(): Promise<void> {
+      await apiClient.post('/auth/logout');
+    }
+  },
+
+  // Usuários de acesso do sistema (tabela auth_users)
+  users: {
+    async list(): Promise<AuthUser[]> {
+      const res = await apiClient.get<unknown>('/usuarios');
+      return unwrapListPayload<AuthUser>(res);
+    },
+    async create(payload: AuthUser): Promise<AuthUser> {
+      const res = await apiClient.post<unknown>('/usuarios', payload);
+      return unwrapItemPayload<AuthUser>(res, payload);
+    },
+    async update(id: string, payload: Partial<AuthUser>): Promise<AuthUser> {
+      const res = await apiClient.put<unknown>(`/usuarios/${encodeId(id)}`, payload);
+      return unwrapItemPayload<AuthUser>(res, payload as AuthUser);
+    },
+    async remove(id: string): Promise<void> {
+      await apiClient.delete(`/usuarios/${encodeId(id)}`);
+    }
+  },
+
+  // Armazenamento persistente em MySQL para catálogos, De-Para, histórico NF-e, auditoria e configurações auxiliares
+  state: {
+    async get<T>(key: AppStateStoreKey): Promise<T | null> {
+      const res = await apiClient.get<{ key: string; data: T | null }>(`/estado/${encodeId(key)}`);
+      if (res && typeof res === 'object' && 'data' in res) {
+        return res.data ?? null;
+      }
+      return null;
+    },
+    async set(key: AppStateStoreKey, data: unknown): Promise<void> {
+      await apiClient.put(`/estado/${encodeId(key)}`, { data });
     }
   }
 };

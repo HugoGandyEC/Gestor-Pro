@@ -141,9 +141,13 @@ import {
   ApiError,
   ApiErrorInfo,
   ApiResourceKey,
+  AppStateStoreKey,
+  clearRuntimeApiToken,
   createInitialResourceStates,
   erpApi,
-  ResourceSyncState
+  ResourceSyncState,
+  setRuntimeApiBaseUrl,
+  setRuntimeApiToken
 } from '../services/api';
 import {
   createRealtimeSyncController,
@@ -157,7 +161,7 @@ interface AppContextType {
   // Auth & Session
   currentUser: AuthUser | null;
   isAuthenticated: boolean;
-  login: (identifier: string, pass?: string) => { success: boolean; message?: string };
+  login: (identifier: string, pass?: string) => Promise<{ success: boolean; message?: string }> | { success: boolean; message?: string };
   logout: () => void;
   isLogoutModalOpen: boolean;
   openLogoutModal: () => void;
@@ -650,15 +654,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [currentTheme]);
 
   const [authUsers, setAuthUsers] = useState<AuthUser[]>(() => initialAuthUsers);
+  const [isRestApiEnabled, setIsRestApiEnabled] = useState<boolean>(() => apiConfig.isConfigured);
+  const [apiProbeComplete, setApiProbeComplete] = useState<boolean>(() => apiConfig.isConfigured);
+  const mysqlHydratedRef = useRef<boolean>(false);
+  const lastSavedMysqlStateRef = useRef<Partial<Record<AppStateStoreKey, string>>>({});
 
-  const login = (identifier: string, pass?: string) => {
+  const login = async (identifier: string, pass?: string): Promise<{ success: boolean; message?: string }> => {
     const cleanId = identifier.trim().toLowerCase();
     const providedPass = (pass || '').trim();
     if (!cleanId) {
       return { success: false, message: 'Informe seu usuário ou e-mail cadastrado.' };
     }
 
-    // 1. Usuários Cadastrados do Sistema
+    // Quando conectado ao backend MySQL local, autentica no servidor com scrypt + sessão Bearer
+    if (apiConfig.isConfigured) {
+      try {
+        const authRes = await erpApi.auth.login(cleanId, providedPass);
+        if (authRes?.token) {
+          setRuntimeApiToken(authRes.token);
+        }
+        if (authRes?.user) {
+          setCurrentUser(authRes.user);
+          setCurrentRole(authRes.user.role);
+          return { success: true };
+        }
+        return { success: false, message: 'Resposta de autenticação inválida do servidor.' };
+      } catch (err) {
+        if (err instanceof ApiError) {
+          return { success: false, message: err.message };
+        }
+        return { success: false, message: 'Não foi possível autenticar no servidor MySQL.' };
+      }
+    }
+
+    // 1. Usuários Cadastrados do Sistema (modo preview sem MySQL)
     const foundAuth = authUsers.find(
       u => u.username.toLowerCase() === cleanId ||
            u.email.toLowerCase() === cleanId ||
@@ -734,6 +763,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = () => {
     setIsLogoutModalOpen(false);
+    if (apiConfig.isConfigured) {
+      void erpApi.auth.logout().catch(() => {});
+      clearRuntimeApiToken();
+    }
     try {
       localStorage.removeItem(KEYS.AUTH_USER);
       sessionStorage.clear();
@@ -742,8 +775,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     setCurrentUser(null);
   };
-
-  const isRestApiEnabled = apiConfig.isConfigured;
 
   // Helper to keep taxonomies alphabetically sorted
   const sortAlpha = (list: string[]) => {
@@ -1025,11 +1056,99 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       erpApi.fleet.listVehicles().then(data => setVehicles(data)),
       erpApi.fleet.listMaintenances().then(data => setVehicleExpenses(data)),
       erpApi.appointments.list().then(data => setAppointments(data)),
+      erpApi.users.list().then(data => {
+        if (Array.isArray(data) && data.length > 0) {
+          setAuthUsers(data);
+        }
+      }),
       erpApi.settings.getCompany().then(data => {
-        if (data && typeof data === 'object') {
+        if (data && typeof data === 'object' && Object.keys(data).length > 0) {
           setCompanySettings(prev => ({ ...prev, ...data }));
         }
-      })
+      }),
+      erpApi.state.get<SupplierProductMapping[]>('supplier_product_mappings').then(data => {
+        if (Array.isArray(data)) {
+          lastSavedMysqlStateRef.current.supplier_product_mappings = JSON.stringify(data);
+          setSupplierProductMappings(data);
+        }
+      }),
+      erpApi.state.get<StockImportRecord[]>('stock_import_records').then(data => {
+        if (Array.isArray(data)) {
+          lastSavedMysqlStateRef.current.stock_import_records = JSON.stringify(data);
+          setStockImportRecords(data);
+        }
+      }),
+      erpApi.state.get<ServiceCatalogItem[]>('service_catalog').then(data => {
+        if (Array.isArray(data)) {
+          lastSavedMysqlStateRef.current.service_catalog = JSON.stringify(data);
+          setServiceCatalog(data);
+        }
+      }),
+      erpApi.state.get<ChecklistTemplate[]>('checklist_templates').then(data => {
+        if (Array.isArray(data)) {
+          lastSavedMysqlStateRef.current.checklist_templates = JSON.stringify(data);
+          setChecklistTemplates(data);
+        }
+      }),
+      erpApi.state.get<WarrantyPolicy[]>('warranty_policies').then(data => {
+        if (Array.isArray(data)) {
+          lastSavedMysqlStateRef.current.warranty_policies = JSON.stringify(data);
+          setWarrantyPolicies(data);
+        }
+      }),
+      erpApi.state.get<CardOperator[]>('card_operators').then(data => {
+        if (Array.isArray(data)) {
+          lastSavedMysqlStateRef.current.card_operators = JSON.stringify(data);
+          setCardOperators(data);
+        }
+      }),
+      erpApi.state.get<CardMachineRate[]>('card_rates').then(data => {
+        if (Array.isArray(data)) {
+          lastSavedMysqlStateRef.current.card_rates = JSON.stringify(data);
+          setCardRates(data);
+        }
+      }),
+      erpApi.state.get<SequenceSettings>('sequence_settings').then(data => {
+        if (data && typeof data === 'object') {
+          lastSavedMysqlStateRef.current.sequence_settings = JSON.stringify(data);
+          setSequenceSettings(data);
+        }
+      }),
+      erpApi.state.get<InitialSetupCostItem[]>('setup_costs').then(data => {
+        if (Array.isArray(data)) {
+          lastSavedMysqlStateRef.current.setup_costs = JSON.stringify(data);
+          setSetupCosts(data);
+        }
+      }),
+      erpApi.state.get<CustomerPortalTicket[]>('customer_tickets').then(data => {
+        if (Array.isArray(data)) {
+          lastSavedMysqlStateRef.current.customer_tickets = JSON.stringify(data);
+          setCustomerTickets(data);
+        }
+      }),
+      erpApi.state.get<AuditLog[]>('audit_logs').then(data => {
+        if (Array.isArray(data)) {
+          lastSavedMysqlStateRef.current.audit_logs = JSON.stringify(data);
+          setAuditLogs(data);
+        }
+      }),
+      erpApi.state.get<PagBankTransaction[]>('pagbank_transactions').then(data => {
+        if (Array.isArray(data)) {
+          lastSavedMysqlStateRef.current.pagbank_transactions = JSON.stringify(data);
+          setPagBankTransactions(data);
+        }
+      }),
+      erpApi.state
+        .get<{ categories?: string[]; subcategories?: string[]; brands?: string[]; tags?: string[] }>('product_taxonomies')
+        .then(data => {
+          if (data && typeof data === 'object') {
+            lastSavedMysqlStateRef.current.product_taxonomies = JSON.stringify(data);
+            if (Array.isArray(data.categories)) setProductCategories(sortAlpha(data.categories));
+            if (Array.isArray(data.subcategories)) setProductSubcategories(sortAlpha(data.subcategories));
+            if (Array.isArray(data.brands)) setProductBrands(sortAlpha(data.brands));
+            if (Array.isArray(data.tags)) setProductTags(sortAlpha(data.tags));
+          }
+        })
     ]);
   }, []);
 
@@ -1051,8 +1170,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'generalExpenses',
       'employees'
     ];
-    await fetchResources(allCore, { showGlobalLoader: true, reason: 'mount' });
-    void fetchOptionalSecondaryResources();
+    await Promise.all([
+      fetchResources(allCore, { showGlobalLoader: true, reason: 'mount' }),
+      fetchOptionalSecondaryResources()
+    ]);
   }, [fetchResources, fetchOptionalSecondaryResources]);
 
   const applyIdempotentWsEvent = useCallback(
@@ -1143,26 +1264,110 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [fetchResources]
   );
 
-  // Carga inicial da API REST
+  // Detecção automática do backend MySQL local na VPS (mesmo se VITE_API_URL não foi definida no build)
   useEffect(() => {
-    if (!apiConfig.isConfigured) return;
+    if (apiConfig.isConfigured) {
+      setApiProbeComplete(true);
+      return;
+    }
+    let cancelled = false;
+    void erpApi.health().then((health) => {
+      if (cancelled) return;
+      if (health?.database?.configured) {
+        setRuntimeApiBaseUrl('/api');
+        setIsRestApiEnabled(true);
+      }
+      setApiProbeComplete(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Carga inicial da API REST / MySQL (e recarga imediata após login autenticado)
+  useEffect(() => {
+    if (!isRestApiEnabled) return;
     void refreshAllResources().finally(() => {
       hasCompletedInitialLoadRef.current = true;
+      mysqlHydratedRef.current = true;
     });
-  }, [refreshAllResources]);
+  }, [isRestApiEnabled, currentUser?.id, refreshAllResources]);
+
+  // Persistência automática em MySQL (app_state_store) para catálogos, De-Para, NF-e, auditoria e configurações auxiliares
+  const productTaxonomiesPayload = useMemo(
+    () => ({
+      categories: productCategories,
+      subcategories: productSubcategories,
+      brands: productBrands,
+      tags: productTags
+    }),
+    [productCategories, productSubcategories, productBrands, productTags]
+  );
+
+  useEffect(() => {
+    if (!isRestApiEnabled || !mysqlHydratedRef.current) return;
+
+    const entries: Array<[AppStateStoreKey, unknown]> = [
+      ['supplier_product_mappings', supplierProductMappings],
+      ['stock_import_records', stockImportRecords],
+      ['service_catalog', serviceCatalog],
+      ['checklist_templates', checklistTemplates],
+      ['warranty_policies', warrantyPolicies],
+      ['card_operators', cardOperators],
+      ['card_rates', cardRates],
+      ['sequence_settings', sequenceSettings],
+      ['setup_costs', setupCosts],
+      ['customer_tickets', customerTickets],
+      ['audit_logs', auditLogs],
+      ['pagbank_transactions', pagBankTransactions],
+      ['product_taxonomies', productTaxonomiesPayload]
+    ];
+
+    const timer = window.setTimeout(() => {
+      entries.forEach(([key, value]) => {
+        let serialized = '';
+        try {
+          serialized = JSON.stringify(value);
+        } catch {
+          return;
+        }
+        if (lastSavedMysqlStateRef.current[key] === serialized) return;
+        lastSavedMysqlStateRef.current[key] = serialized;
+        runOptionalApiMutation(() => erpApi.state.set(key, value));
+      });
+    }, 450);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    isRestApiEnabled,
+    supplierProductMappings,
+    stockImportRecords,
+    serviceCatalog,
+    checklistTemplates,
+    warrantyPolicies,
+    cardOperators,
+    cardRates,
+    sequenceSettings,
+    setupCosts,
+    customerTickets,
+    auditLogs,
+    pagBankTransactions,
+    productTaxonomiesPayload,
+    runOptionalApiMutation
+  ]);
 
   // Revalidação silenciosa ao trocar de tela/módulo
   useEffect(() => {
-    if (!apiConfig.isConfigured || !hasCompletedInitialLoadRef.current) return;
+    if (!isRestApiEnabled || !hasCompletedInitialLoadRef.current) return;
     const targets = getResourcesForModule(activeModule);
     if (targets.length > 0) {
       void fetchResources(targets, { reason: 'tab_change' });
     }
-  }, [activeModule, fetchResources]);
+  }, [isRestApiEnabled, activeModule, fetchResources]);
 
   // Sincronização automática por foco/visibilidade, polling leve (tela ativa) e WebSocket/Socket.io
   useEffect(() => {
-    if (!apiConfig.isConfigured) return;
+    if (!isRestApiEnabled) return;
     const controller = createRealtimeSyncController({
       pollIntervalMs: apiConfig.pollIntervalMs,
       onSyncTrigger: (reason, explicitResources) => {
@@ -1180,11 +1385,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       controller.stop();
     };
-  }, [fetchResources, applyIdempotentWsEvent]);
+  }, [isRestApiEnabled, fetchResources, applyIdempotentWsEvent]);
 
-  // Sincronização legada Firestore apenas quando VITE_API_URL não está configurada
+  // Sincronização legada Firestore apenas quando nenhum backend MySQL / API REST está ativo
   useEffect(() => {
-    if (apiConfig.isConfigured) return;
+    if (!apiProbeComplete || isRestApiEnabled) return;
     let unsubscribeCloud: (() => void) | null = null;
     let cancelled = false;
 
@@ -2091,7 +2296,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           notes: `Cadastrado automaticamente na importação ${referenceCode}`
         };
         setSuppliers(prev => [newSup, ...prev]);
-        syncSupplierToCloud(newSup);
+        if (apiConfig.isConfigured) {
+          runOptionalApiMutation(() => erpApi.suppliers.create(newSup));
+        } else {
+          syncSupplierToCloud(newSup);
+        }
         finalSupplierId = newSup.id;
         finalSupplierName = newSup.name;
         supplierRegisteredNow = true;
@@ -2352,8 +2561,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
 
         setProducts(workingProducts);
+        const createdProdIdSet = new Set(createdProductIds);
         changedProductsForCloud.forEach(p => {
-          syncProductToCloud(p);
+          if (apiConfig.isConfigured) {
+            if (createdProdIdSet.has(p.id)) {
+              runApiMutation(() => erpApi.stock.createProduct(p));
+            } else {
+              runApiMutation(() => erpApi.stock.updateProduct(p.id, p));
+            }
+          } else {
+            syncProductToCloud(p);
+          }
           if (p.category) addProductCategory(p.category);
           if (p.subcategory) addProductSubcategory(p.subcategory);
           if (p.brand) addProductBrand(p.brand);
@@ -2362,6 +2580,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (newMovements.length > 0) {
         setStockMovements(prev => [...newMovements, ...prev]);
+        if (apiConfig.isConfigured) {
+          newMovements.forEach(mov => {
+            runApiMutation(() => erpApi.stock.createMovement(mov));
+          });
+        }
       }
 
       // Persiste vínculos De-Para memorizados (substituindo por supplierItemKey quando já existir)
@@ -2432,6 +2655,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
 
           setGeneralExpenses(prev => [...createdExpenses, ...prev]);
+          if (apiConfig.isConfigured) {
+            createdExpenses.forEach(exp => {
+              runApiMutation(() => erpApi.financial.createExpense(exp));
+            });
+          }
           const sumExp = round2(createdExpenses.reduce((acc, e) => acc + e.cost, 0));
           financialActionSummary = `${createdExpenses.length} título(s) gerado(s) (${formatBRL(sumExp)})`;
         }
@@ -2449,6 +2677,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 : e
             )
           );
+          if (apiConfig.isConfigured) {
+            runApiMutation(() =>
+              erpApi.financial.updateExpense(targetExp.id, {
+                linkedStockImportId: importRecordId,
+                linkedStockImportRef: referenceCode,
+              })
+            );
+          }
           linkedExpenseIds.push(targetExp.id);
           financialActionSummary = `Vinculado à despesa existente (${formatBRL(targetExp.cost)})`;
         }
@@ -2875,11 +3111,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     setProducts(nextProducts);
-    updatedForCloud.forEach(p => syncProductToCloud(p));
-    deletedForCloud.forEach(id => deleteProductFromCloud(id));
+    if (apiConfig.isConfigured) {
+      updatedForCloud.forEach(p => runApiMutation(() => erpApi.stock.updateProduct(p.id, p)));
+      deletedForCloud.forEach(id => runApiMutation(() => erpApi.stock.removeProduct(id)));
+    } else {
+      updatedForCloud.forEach(p => syncProductToCloud(p));
+      deletedForCloud.forEach(id => deleteProductFromCloud(id));
+    }
 
     if (undoMovements.length > 0) {
       setStockMovements(prev => [...undoMovements, ...prev]);
+      if (apiConfig.isConfigured) {
+        undoMovements.forEach(mov => runApiMutation(() => erpApi.stock.createMovement(mov)));
+      }
     }
 
     // Remove vínculos De-Para que apontavam para produtos excluídos no estorno
@@ -2904,6 +3148,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 : e
             )
         );
+        if (apiConfig.isConfigured) {
+          generatedIdSet.forEach(id => runApiMutation(() => erpApi.financial.removeExpense(id)));
+          linkedExistingIdSet.forEach(id =>
+            runApiMutation(() =>
+              erpApi.financial.updateExpense(id, {
+                linkedStockImportId: undefined,
+                linkedStockImportRef: undefined
+              })
+            )
+          );
+        }
         financialSummary =
           generatedIdSet.size > 0
             ? `${generatedIdSet.size} lançamento(s) gerado(s) excluído(s)${
@@ -2918,6 +3173,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               : e
           )
         );
+        if (apiConfig.isConfigured) {
+          new Set([...generatedIdSet, ...linkedExistingIdSet]).forEach(id =>
+            runApiMutation(() =>
+              erpApi.financial.updateExpense(id, {
+                linkedStockImportId: undefined,
+                linkedStockImportRef: undefined
+              })
+            )
+          );
+        }
         financialSummary = `${generatedIdSet.size + linkedExistingIdSet.size} lançamento(s) mantido(s) e desvinculado(s)`;
       }
     }
@@ -5226,16 +5491,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: `usr-${Date.now()}`
     };
     setAuthUsers(prev => [...prev, newUser]);
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.users.create(newUser),
+        () => setAuthUsers(prev => prev.filter(u => u.id !== newUser.id)),
+        (saved) => setAuthUsers(prev => prev.map(u => (u.id === newUser.id ? saved : u)))
+      );
+    }
     addAuditLog('Cadastro de Usuário', `Novo usuário criado: ${newUser.name} (${newUser.username}) · Perfil ${newUser.role}`);
   };
 
   const updateAuthUser = (id: string, updates: Partial<AuthUser>) => {
+    const previous = authUsers.find(u => u.id === id);
     setAuthUsers(prev => prev.map(u => u.id === id ? { ...u, ...updates } : u));
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.users.update(id, updates),
+        () => {
+          if (previous) {
+            setAuthUsers(prev => prev.map(u => (u.id === id ? previous : u)));
+          }
+        },
+        (saved) => setAuthUsers(prev => prev.map(u => (u.id === id ? { ...u, ...saved } : u)))
+      );
+    }
     addAuditLog('Atualização de Usuário', `Dados/permissões do usuário ${updates.name || id} atualizados.`);
   };
 
   const deleteAuthUser = (id: string) => {
+    const snapshot = authUsers;
     setAuthUsers(prev => prev.filter(u => u.id !== id));
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.users.remove(id),
+        () => setAuthUsers(snapshot)
+      );
+    }
     addAuditLog('Exclusão de Usuário', `Usuário ${id} removido do sistema.`);
   };
 
