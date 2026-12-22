@@ -58,7 +58,10 @@ function requireMysqlReady(_req: Request, res: Response, next: NextFunction): vo
   }
   void ensureMysqlSchema()
     .then(() => next())
-    .catch(() => {
+    .catch((err: unknown) => {
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : 'UNKNOWN';
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[FIRE GESTÃO][MySQL] Falha ao inicializar/conectar (${code}): ${msg}`);
       res.status(503).json({
         message: 'Não foi possível conectar ao banco de dados MySQL local. Verifique se o serviço MySQL está em execução e se as credenciais do .env estão corretas.'
       });
@@ -112,6 +115,8 @@ function ensureRecordObject(body: unknown, fallbackIdPrefix: string): EntityReco
 
 function handleDbError(res: Response, err: unknown, fallbackMessage: string): void {
   const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  console.error(`[FIRE GESTÃO][MySQL] Erro em operação (${code || 'SQL'}): ${msg}`);
   if (code === 'ER_DUP_ENTRY') {
     res.status(409).json({ message: 'Registro duplicado já existente no banco de dados.' });
     return;
@@ -158,7 +163,7 @@ export function createMysqlApiRouter(): Router {
 
       const pool = getMysqlPool();
       const [authRows] = await pool.execute<RowDataPacket[]>(
-        'SELECT id, username, email, name, role, active, password_hash, payload FROM auth_users WHERE LOWER(username) = ? OR LOWER(email) = ? OR (? = "administrador" AND LOWER(username) = "admin") LIMIT 1',
+        "SELECT id, username, email, name, role, active, password_hash, payload FROM auth_users WHERE LOWER(username) = ? OR LOWER(email) = ? OR (? = 'administrador' AND LOWER(username) = 'admin') LIMIT 1",
         [identifier, identifier, identifier]
       );
 

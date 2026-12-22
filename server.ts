@@ -1,13 +1,17 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closeMysqlPool, isMysqlConfigured, pingMysql } from './server/db.ts';
+import { closeMysqlPool, ensureMysqlSchema, isMysqlConfigured, pingMysql } from './server/db.ts';
 import { createMysqlApiRouter } from './server/routes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Carrega o .env sempre da raiz do projeto (mesmo se PM2/aaPanel iniciar de outro diretório)
+dotenv.config({ path: path.resolve(__dirname, '.env') });
+
 const distDir = path.resolve(__dirname, 'dist');
 const distIndexPath = path.join(distDir, 'index.html');
 
@@ -110,6 +114,18 @@ async function startServer() {
     const modeLabel = useProductionAssets ? 'PRODUÇÃO (dist/)' : 'DESENVOLVIMENTO (Vite)';
     const dbLabel = isMysqlConfigured() ? 'MySQL Local configurado' : 'MySQL não configurado no .env';
     console.log(`[FIRE GESTÃO] Servidor ativo em http://${HOST}:${PORT} — Modo: ${modeLabel} — Banco: ${dbLabel}`);
+
+    if (isMysqlConfigured()) {
+      void ensureMysqlSchema()
+        .then(() => {
+          console.log('[FIRE GESTÃO][MySQL] Conexão ativa e todas as 16 tabelas verificadas com sucesso.');
+        })
+        .catch((err: unknown) => {
+          const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : 'UNKNOWN';
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error(`[FIRE GESTÃO][MySQL] Falha na conexão inicial (${code}): ${msg}`);
+        });
+    }
   });
 
   const shutdown = (signal: string) => {

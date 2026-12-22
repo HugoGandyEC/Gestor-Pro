@@ -11,23 +11,75 @@ let poolInstance: Pool | null = null;
 let schemaInitPromise: Promise<void> | null = null;
 let schemaInitialized = false;
 
+interface MysqlResolvedConfig {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+}
+
+function resolveMysqlConfig(): MysqlResolvedConfig | null {
+  const urlRaw = (process.env.MYSQL_URL || process.env.DATABASE_URL || '').trim();
+  if (urlRaw && /^mysql2?:\/\//i.test(urlRaw)) {
+    try {
+      const parsed = new URL(urlRaw);
+      const database = parsed.pathname.replace(/^\/+/, '').trim();
+      const user = decodeURIComponent(parsed.username || '').trim();
+      if (database && user) {
+        return {
+          host: parsed.hostname || '127.0.0.1',
+          port: Number(parsed.port) || 3306,
+          user,
+          password: decodeURIComponent(parsed.password || ''),
+          database
+        };
+      }
+    } catch {
+      // Fallback para variáveis individuais
+    }
+  }
+
+  const database = (
+    process.env.MYSQL_DATABASE ||
+    process.env.DB_DATABASE ||
+    process.env.DB_NAME ||
+    ''
+  ).trim();
+  const user = (
+    process.env.MYSQL_USER ||
+    process.env.DB_USER ||
+    process.env.DB_USERNAME ||
+    ''
+  ).trim();
+
+  if (!database || !user) return null;
+
+  return {
+    host: (process.env.MYSQL_HOST || process.env.DB_HOST || '127.0.0.1').trim(),
+    port: Number(process.env.MYSQL_PORT || process.env.DB_PORT) || 3306,
+    user,
+    password: process.env.MYSQL_PASSWORD ?? process.env.DB_PASSWORD ?? process.env.DB_PASS ?? '',
+    database
+  };
+}
+
 export function isMysqlConfigured(): boolean {
-  const dbName = (process.env.MYSQL_DATABASE || '').trim();
-  const dbUser = (process.env.MYSQL_USER || '').trim();
-  return Boolean(dbName && dbUser);
+  return resolveMysqlConfig() !== null;
 }
 
 export function getMysqlPool(): Pool {
-  if (!isMysqlConfigured()) {
+  const cfg = resolveMysqlConfig();
+  if (!cfg) {
     throw new Error('MYSQL_NOT_CONFIGURED');
   }
   if (!poolInstance) {
     poolInstance = mysql.createPool({
-      host: (process.env.MYSQL_HOST || '127.0.0.1').trim(),
-      port: Number(process.env.MYSQL_PORT) || 3306,
-      user: (process.env.MYSQL_USER || '').trim(),
-      password: process.env.MYSQL_PASSWORD || '',
-      database: (process.env.MYSQL_DATABASE || '').trim(),
+      host: cfg.host,
+      port: cfg.port,
+      user: cfg.user,
+      password: cfg.password,
+      database: cfg.database,
       waitForConnections: true,
       connectionLimit: 10,
       maxIdle: 5,
@@ -151,7 +203,10 @@ export async function pingMysql(): Promise<boolean> {
     const pool = getMysqlPool();
     await pool.query('SELECT 1');
     return true;
-  } catch {
+  } catch (err: unknown) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : 'UNKNOWN';
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[FIRE GESTÃO][MySQL] Ping falhou (${code}): ${msg}`);
     return false;
   }
 }
