@@ -246,5 +246,5 @@ export function computeUnsyncedDebtInstallments(setupCosts: InitialSetupCostItem
  * Verifica se uma despesa geral é proveniente de folha/comissão automática (já contada em Pessoal)
  */
 export function isAutoPayrollExpense(expense: GeneralExpense): boolean {
-  return expense.id.startsWith('auto-emp-');
+  return String(expense?.id || '').startsWith('auto-emp-');
 }

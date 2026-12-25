@@ -558,7 +558,7 @@ export const EmployeeProfitabilityReportView: React.FC = () => {
                 <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
                   Ordens de Serviço Executadas ({selectedEmployeeForDetail.ordersCount} OS)
                 </h4>
-                {serviceOrders.filter(o => o.employeeId === selectedEmployeeForDetail.employee.id && (o.completionDate || o.openDate).startsWith(selectedMonthYear)).length === 0 ? (
+                {serviceOrders.filter(o => o.employeeId === selectedEmployeeForDetail.employee.id && String(o.completionDate || o.openDate || '').startsWith(selectedMonthYear)).length === 0 ? (
                   <div className="p-4 text-center text-xs text-slate-400 bg-slate-50 rounded-lg">
                     Nenhuma Ordem de Serviço concluída neste mês para este colaborador.
                   </div>
@@ -577,7 +577,7 @@ export const EmployeeProfitabilityReportView: React.FC = () => {
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-mono">
                         {serviceOrders
-                          .filter(o => o.employeeId === selectedEmployeeForDetail.employee.id && (o.completionDate || o.openDate).startsWith(selectedMonthYear))
+                          .filter(o => o.employeeId === selectedEmployeeForDetail.employee.id && String(o.completionDate || o.openDate || '').startsWith(selectedMonthYear))
                           .map(os => {
                             const srv = os.services.reduce((a, b) => a + b.price, 0);
                             const prt = os.parts.reduce((a, b) => a + (b.price * b.quantity), 0);

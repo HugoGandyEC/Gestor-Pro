@@ -1446,7 +1446,7 @@ export const AnalyticsChartsView: React.FC = () => {
 
     // Comissões apuradas automaticamente no período (antes descartadas!)
     const periodCommissions = generalExpenses
-      .filter(g => g.id.startsWith('auto-emp-comm-') && inResolvedPeriod(g.dueDate))
+      .filter(g => String(g.id || '').startsWith('auto-emp-comm-') && inResolvedPeriod(g.dueDate))
       .reduce((a, g) => a + Number(g.cost || 0), 0);
 
     const fleetScope = vehicleExpenses.filter(v => inResolvedPeriod(v.date));

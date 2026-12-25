@@ -3690,7 +3690,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       date: new Date().toISOString().split('T')[0]
     };
     const matchedProduct = products.find(p => p.id === m.productId || p.name === m.productName);
-    const delta = (m.type.startsWith('entrada') || m.type === 'ajuste') ? m.quantity : -m.quantity;
+    const delta = (String(m.type || '').startsWith('entrada') || m.type === 'ajuste') ? m.quantity : -m.quantity;
     const nextStock = matchedProduct ? Math.max(0, matchedProduct.currentStock + delta) : undefined;
 
     setStockMovements(prev => [newMove, ...prev]);
@@ -4664,8 +4664,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const prefix = `REC-${year}-`;
     let maxSeq = 0;
     paymentReceipts.forEach(r => {
-      if (r.receiptNumber.startsWith(prefix)) {
-        const num = parseInt(r.receiptNumber.replace(prefix, ''), 10);
+      const numStr = String(r.receiptNumber || '');
+      if (numStr.startsWith(prefix)) {
+        const num = parseInt(numStr.replace(prefix, ''), 10);
         if (!Number.isNaN(num) && num > maxSeq) maxSeq = num;
       }
     });
@@ -5387,7 +5388,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteGeneralExpense = (id: string) => {
-    if (id.startsWith('auto-')) {
+    if (String(id || '').startsWith('auto-')) {
       dismissedAutoExpenseIdsRef.current.add(id);
     }
     const snapshot = generalExpenses;
@@ -5604,7 +5605,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if ((isRecurrent || isInstallment) && item.status === 'quitado') return;
 
-      let dueDate = item.dueDate || item.date || `${monthYear}-${String(item.dueDay || 10).padStart(2, '0')}`;
+      let dueDate = String(item.dueDate || item.date || `${monthYear}-${String(item.dueDay || 10).padStart(2, '0')}`);
       if ((isRecurrent || isInstallment) && !dueDate.startsWith(monthYear) && item.dueDay) {
         dueDate = `${monthYear}-${String(item.dueDay).padStart(2, '0')}`;
       }
@@ -5624,9 +5625,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // Avoid duplicating legacy manually-synced entries created before deterministic IDs
       const legacyManualMatch = currentExpenses.find(
-        e => !e.id.startsWith('auto-') &&
-             (e.description === expenseDescription || e.description.startsWith(item.name)) &&
-             e.dueDate.startsWith(monthYear)
+        e => !String(e.id || '').startsWith('auto-') &&
+             (e.description === expenseDescription || String(e.description || '').startsWith(String(item.name || ''))) &&
+             String(e.dueDate || '').startsWith(monthYear)
       );
       if (legacyManualMatch) return;
 
@@ -5673,7 +5674,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (hasEmployeeCommission(emp) && Number(emp.commissionRate || 0) > 0) {
         const monthOrders = serviceOrders.filter(o => {
           if (o.employeeId !== emp.id) return false;
-          const dateToCheck = o.completionDate || o.openDate;
+          const dateToCheck = String(o.completionDate || o.openDate || '');
           const isFinished = o.status === 'concluida_aguardando_retirada' || o.status === 'entregue_finalizada';
           return dateToCheck.startsWith(monthYear) && isFinished;
         });
@@ -5683,7 +5684,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           commBase += fin.netServicesAndVisit;
         });
         const monthSales = directSales.filter(
-          s => s.employeeId === emp.id && s.date.startsWith(monthYear) && s.paymentStatus === 'pago' && s.status !== 'cancelada'
+          s => s.employeeId === emp.id && String(s.date || '').startsWith(monthYear) && s.paymentStatus === 'pago' && s.status !== 'cancelada'
         );
         monthSales.forEach(s => {
           commBase += Number(s.total || 0);
@@ -5714,15 +5715,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // 4. Compras de Materiais (Entradas manuais ou XML sem conta a pagar prévia no mês)
     stockMovements.forEach(move => {
       if (move.type !== 'entrada_manual' && move.type !== 'entrada_xml') return;
-      if (!move.date.startsWith(monthYear)) return;
+      if (!String(move.date || '').startsWith(monthYear)) return;
       const totalCost = Number((Number(move.unitCost || 0) * Number(move.quantity || 0)).toFixed(2));
       if (totalCost <= 0) return;
 
       if (move.type === 'entrada_xml' && move.referenceDoc) {
         const refPrefix = move.referenceDoc.split(' (')[0];
         const hasExistingNFePayable = currentExpenses.some(
-          e => !e.id.startsWith('auto-') &&
-               (e.invoiceNumber === refPrefix || e.description.includes(refPrefix))
+          e => !String(e.id || '').startsWith('auto-') &&
+               (e.invoiceNumber === refPrefix || String(e.description || '').includes(refPrefix))
         );
         if (hasExistingNFePayable) return;
       }
@@ -5747,11 +5748,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // Keep manual expenses + auto expenses from other months, then append reconciled auto expenses for this month
     const retainedExpenses = currentExpenses.filter(e => {
-      if (!e.id.startsWith('auto-')) return true;
-      if (e.id.startsWith('auto-mat-')) {
-        return !e.dueDate.startsWith(monthYear);
+      const expId = String(e.id || '');
+      if (!expId.startsWith('auto-')) return true;
+      if (expId.startsWith('auto-mat-')) {
+        return !String(e.dueDate || '').startsWith(monthYear);
       }
-      return !e.id.endsWith(`-${monthYear}`);
+      return !expId.endsWith(`-${monthYear}`);
     });
 
     const nextExpenses = [...retainedExpenses, ...autoEntries];
@@ -5793,7 +5795,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Completed or Billed Orders in this month
     const monthOrders = serviceOrders.filter(o => {
       if (o.employeeId !== employeeId) return false;
-      const dateToCheck = o.completionDate || o.openDate;
+      const dateToCheck = String(o.completionDate || o.openDate || '');
       return dateToCheck.startsWith(monthYear) && isServiceOrderFinishedForDRE(o);
     });
 
@@ -5814,13 +5816,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     const monthSales = directSales.filter(s => {
-      return s.employeeId === employeeId && s.date.startsWith(monthYear) && s.paymentStatus === 'pago' && s.status !== 'cancelada';
+      return s.employeeId === employeeId && String(s.date || '').startsWith(monthYear) && s.paymentStatus === 'pago' && s.status !== 'cancelada';
     });
 
     let directSalesRevenue = 0;
     monthSales.forEach(s => {
       directSalesRevenue += Number(s.total || 0);
-      const saleCost = s.items.reduce((acc, it) => acc + (Number(it.cost || 0) * Number(it.quantity || 1)), 0);
+      const saleCost = (s.items || []).reduce((acc, it) => acc + (Number(it.cost || 0) * Number(it.quantity || 1)), 0);
       partsCost += saleCost;
     });
 
@@ -5844,7 +5846,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const assignedVehicle = vehicles.find(v => v.id === employee.assignedVehicleId || v.assignedEmployeeId === employee.id);
 
     const fuelExpenses = vehicleExpenses.filter(ve => {
-      if (!ve.date.startsWith(monthYear)) return false;
+      if (!String(ve.date || '').startsWith(monthYear)) return false;
       if (ve.category !== 'combustivel') return false;
       if (ve.employeeId === employeeId) return true;
       if (assignedVehicle && ve.vehicleId === assignedVehicle.id) return true;
@@ -5853,7 +5855,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const fuelCost = fuelExpenses.reduce((acc, fe) => acc + Number(fe.cost || 0), 0);
 
     const directVehicleExpenses = vehicleExpenses.filter(ve => {
-      if (!ve.date.startsWith(monthYear)) return false;
+      if (!String(ve.date || '').startsWith(monthYear)) return false;
       if (ve.category === 'combustivel') return false;
       if (ve.employeeId === employeeId) return true;
       if (assignedVehicle && ve.vehicleId === assignedVehicle.id) return true;
@@ -5867,12 +5869,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const mealsExpenses = generalExpenses.filter(ge => {
-      return ge.category === 'alimentacao' && ge.employeeId === employeeId && ge.dueDate.startsWith(monthYear);
+      return ge.category === 'alimentacao' && ge.employeeId === employeeId && String(ge.dueDate || '').startsWith(monthYear);
     });
     const mealsCost = mealsExpenses.reduce((acc, me) => acc + Number(me.cost || 0), 0);
 
     const cellphoneExpenses = generalExpenses.filter(ge => {
-      return ge.category === 'celular' && ge.employeeId === employeeId && ge.dueDate.startsWith(monthYear);
+      return ge.category === 'celular' && ge.employeeId === employeeId && String(ge.dueDate || '').startsWith(monthYear);
     });
     const cellphoneCost = cellphoneExpenses.reduce((acc, ce) => acc + Number(ce.cost || 0), 0);
 
@@ -6042,7 +6044,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // 1. Receitas de Ordens de Serviço faturadas/concluídas no mês (desconto rateado sem jamais negativar serviços)
     const monthOrdersFinished = serviceOrders.filter(o => {
-      const d = o.completionDate || o.openDate;
+      const d = String(o.completionDate || o.openDate || '');
       return d.startsWith(selectedMonthYear) && isServiceOrderFinishedForDRE(o);
     });
 
@@ -6066,10 +6068,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     // 2. Receitas de Vendas Diretas ativas no mês
-    const monthSales = directSales.filter(s => s.date.startsWith(selectedMonthYear) && s.status !== 'cancelada');
+    const monthSales = directSales.filter(s => String(s.date || '').startsWith(selectedMonthYear) && s.status !== 'cancelada');
     const salesRevenue = monthSales.reduce((acc, s) => acc + Math.max(0, Number(s.total || 0)), 0);
     const salesCost = monthSales.reduce(
-      (acc, s) => acc + s.items.reduce((a, b) => a + (Number(b.cost || 0) * Number(b.quantity || 1)), 0),
+      (acc, s) => acc + (s.items || []).reduce((a, b) => a + (Number(b.cost || 0) * Number(b.quantity || 1)), 0),
       0
     );
     const salesCardFees = monthSales.reduce((acc, s) => acc + computeAbsorbedCardFees(s.payments), 0);
@@ -6087,7 +6089,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const totalPersonnelCost = Number((baseSalaries + benefitsCharges + commissions).toFixed(2));
 
     // 4. Custos com Frota & Veículos
-    const monthVehicleExpenses = vehicleExpenses.filter(ve => ve.date.startsWith(selectedMonthYear));
+    const monthVehicleExpenses = vehicleExpenses.filter(ve => String(ve.date || '').startsWith(selectedMonthYear));
     const totalVehicleDirect = Number(monthVehicleExpenses.reduce((acc, ve) => acc + Number(ve.cost || 0), 0).toFixed(2));
     const totalVehicleProrated = Number(
       vehicles.reduce((acc, v) => acc + ((Number(v.annualIpvaValue || 0) + Number(v.annualInsuranceValue || 0)) / 12), 0).toFixed(2)
@@ -6095,7 +6097,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const totalVehicleCost = Number((totalVehicleDirect + totalVehicleProrated).toFixed(2));
 
     // 5. Custos Operacionais & Administrativos (exclui auto-emp-* já somado em totalPersonnelCost)
-    const monthGeneralExpenses = generalExpenses.filter(ge => ge.dueDate.startsWith(selectedMonthYear));
+    const monthGeneralExpenses = generalExpenses.filter(ge => String(ge.dueDate || '').startsWith(selectedMonthYear));
     const generalExpensesSum = Number(
       monthGeneralExpenses
         .filter(ge => !isAutoPayrollExpense(ge))
@@ -6122,7 +6124,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // 7. Contas a Receber Pendentes no Mês (exclui canceladas e orçamentos abertos; deduz pagamentos parciais já recebidos)
     const pendingOrdersReceivables = serviceOrders
-      .filter(o => (o.completionDate || o.openDate).startsWith(selectedMonthYear) && isServiceOrderReceivable(o) && o.paymentStatus !== 'pago')
+      .filter(o => String(o.completionDate || o.openDate || '').startsWith(selectedMonthYear) && isServiceOrderReceivable(o) && o.paymentStatus !== 'pago')
       .reduce((acc, o) => {
         const fin = computeServiceOrderFinancials(o);
         const alreadyPaid = getPaidAmountForSource('os', o.id);
@@ -6130,7 +6132,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, 0);
 
     const pendingSalesReceivables = directSales
-      .filter(s => s.date.startsWith(selectedMonthYear) && s.paymentStatus !== 'pago' && s.status !== 'cancelada')
+      .filter(s => String(s.date || '').startsWith(selectedMonthYear) && s.paymentStatus !== 'pago' && s.status !== 'cancelada')
       .reduce((acc, s) => {
         const alreadyPaid = getPaidAmountForSource('venda', s.id);
         return acc + Math.max(0, Number((Number(s.total || 0) - alreadyPaid).toFixed(2)));

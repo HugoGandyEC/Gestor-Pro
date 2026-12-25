@@ -1358,7 +1358,7 @@ export const ProductsAndStockView: React.FC = () => {
               {stockMovements
                 .filter(m => movementTypeFilter === 'todos' || m.type === movementTypeFilter)
                 .map(m => {
-                const isEntry = m.type.startsWith('entrada');
+                const isEntry = String(m.type || '').startsWith('entrada');
                 const linkedProduct = products.find(
                   pr => pr.id === m.productId || pr.name.toLowerCase() === m.productName.toLowerCase()
                 );
@@ -2280,7 +2280,7 @@ export const ProductsAndStockView: React.FC = () => {
         );
 
         // Calculations
-        const entriesMovements = movementsForProd.filter(m => m.type.startsWith('entrada'));
+        const entriesMovements = movementsForProd.filter(m => String(m.type || '').startsWith('entrada'));
         const totalEntriesQty = entriesMovements.reduce((acc, m) => acc + m.quantity, 0) || (prod.currentStock > 0 ? prod.currentStock : 0);
         const totalEntriesValue = entriesMovements.reduce((acc, m) => acc + (m.quantity * (m.unitCost || prod.costPrice)), 0) || (totalEntriesQty * prod.costPrice);
 
@@ -2503,7 +2503,7 @@ export const ProductsAndStockView: React.FC = () => {
 
                           {/* Raw Movements (XML Entries & Adjustments) */}
                           {movementsForProd.map(m => {
-                            const isEntry = m.type.startsWith('entrada');
+                            const isEntry = String(m.type || '').startsWith('entrada');
                             return (
                               <tr key={m.id} className="hover:bg-slate-50">
                                 <td className="py-2.5 px-3 font-mono text-slate-600">{m.date}</td>

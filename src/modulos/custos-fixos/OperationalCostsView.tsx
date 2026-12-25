@@ -69,7 +69,7 @@ export const OperationalCostsView: React.FC = () => {
     setSupplier('');
   };
 
-  const monthExpenses = generalExpenses.filter(e => e.dueDate.startsWith(selectedMonthYear));
+  const monthExpenses = generalExpenses.filter(e => String(e.dueDate || '').startsWith(selectedMonthYear));
   const totalMonthCosts = monthExpenses.reduce((a, b) => a + Number(b.cost || 0), 0);
   const totalPaid = monthExpenses.filter(e => e.isPaid).reduce((a, b) => a + Number(b.cost || 0), 0);
   const totalPending = monthExpenses.filter(e => !e.isPaid).reduce((a, b) => a + Number(b.cost || 0), 0);

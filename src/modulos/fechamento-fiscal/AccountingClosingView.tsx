@@ -47,11 +47,11 @@ export const AccountingClosingView: React.FC = () => {
   );
 
   const monthOrders = serviceOrders.filter(o => {
-    const d = o.completionDate || o.openDate;
+    const d = String(o.completionDate || o.openDate || '');
     return d.startsWith(selectedMonthYear) && isServiceOrderFinishedForDRE(o);
   });
 
-  const monthSales = directSales.filter(s => s.date.startsWith(selectedMonthYear) && s.status !== 'cancelada');
+  const monthSales = directSales.filter(s => String(s.date || '').startsWith(selectedMonthYear) && s.status !== 'cancelada');
 
   // Segregação tributária 100% alinhada com o DRE Oficial (sem receita negativa de serviços)
   const grossServicesRevenue = monthlyFinancialSummary.ordersServicesRevenue;
@@ -64,7 +64,7 @@ export const AccountingClosingView: React.FC = () => {
   const purchasesXml = generalExpenses.filter(
     e =>
       (e.category === 'compra_produtos_xml' || e.category === 'compra_materiais') &&
-      e.dueDate.startsWith(selectedMonthYear)
+      String(e.dueDate || '').startsWith(selectedMonthYear)
   );
   const totalPurchasesCost = purchasesXml.reduce((a, b) => a + Number(b.cost || 0), 0);
 

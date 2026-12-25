@@ -115,13 +115,13 @@ export const FinancialView: React.FC = () => {
   const monthOrders = useMemo(() => {
     return serviceOrders.filter(o => {
       if (!isServiceOrderReceivable(o)) return false;
-      const d = o.completionDate || o.openDate;
+      const d = String(o.completionDate || o.openDate || '');
       return d.startsWith(selectedMonthYear);
     });
   }, [serviceOrders, selectedMonthYear]);
 
   const monthSales = useMemo(() => {
-    return directSales.filter(s => s.date.startsWith(selectedMonthYear) && s.status !== 'cancelada');
+    return directSales.filter(s => String(s.date || '').startsWith(selectedMonthYear) && s.status !== 'cancelada');
   }, [directSales, selectedMonthYear]);
 
   // Unified Receivables List
@@ -228,7 +228,7 @@ export const FinancialView: React.FC = () => {
 
     // General Expenses
     generalExpenses
-      .filter(e => e.dueDate.startsWith(selectedMonthYear))
+      .filter(e => String(e.dueDate || '').startsWith(selectedMonthYear))
       .forEach(e => {
         list.push({
           id: e.id,
@@ -245,7 +245,7 @@ export const FinancialView: React.FC = () => {
 
     // Vehicle Expenses
     vehicleExpenses
-      .filter(ve => ve.date.startsWith(selectedMonthYear))
+      .filter(ve => String(ve.date || '').startsWith(selectedMonthYear))
       .forEach(ve => {
         list.push({
           id: ve.id,
@@ -268,7 +268,7 @@ export const FinancialView: React.FC = () => {
         if (remainingInst > 0) {
           // Checa se já não foi sincronizado em generalExpenses
           const isSynced = generalExpenses.some(ge => 
-            ge.description.startsWith(s.name) && ge.dueDate.startsWith(selectedMonthYear)
+            String(ge.description || '').startsWith(String(s.name || '')) && String(ge.dueDate || '').startsWith(selectedMonthYear)
           );
           if (!isSynced) {
             list.push({
@@ -339,16 +339,16 @@ export const FinancialView: React.FC = () => {
   } = monthlyFinancialSummary;
 
   const monthFuelVehicleExpenses = vehicleExpenses
-    .filter(e => e.date.startsWith(selectedMonthYear) && e.category === 'combustivel')
+    .filter(e => String(e.date || '').startsWith(selectedMonthYear) && e.category === 'combustivel')
     .reduce((a, b) => a + Number(b.cost || 0), 0);
 
   const monthMaintVehicleExpenses = vehicleExpenses
-    .filter(e => e.date.startsWith(selectedMonthYear) && e.category !== 'combustivel')
+    .filter(e => String(e.date || '').startsWith(selectedMonthYear) && e.category !== 'combustivel')
     .reduce((a, b) => a + Number(b.cost || 0), 0);
 
   // Particionamento exaustivo e mutuamente exclusivo das despesas operacionais (sem omitir nenhuma categoria!)
   const monthOperationalExpenses = generalExpenses.filter(
-    e => e.dueDate.startsWith(selectedMonthYear) && !isAutoPayrollExpense(e)
+    e => String(e.dueDate || '').startsWith(selectedMonthYear) && !isAutoPayrollExpense(e)
   );
   const rentTotal = monthOperationalExpenses
     .filter(e => e.category === 'aluguel' || e.category === 'aluguel_loja')

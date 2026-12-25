@@ -215,7 +215,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpen
         let salesTotal = 0;
 
         realizedOrders.forEach(os => {
-          const osMonth = (os.completionDate || os.openDate).slice(0, 7);
+          const osMonth = String(os.completionDate || os.openDate || '').slice(0, 7);
           if (osMonth === m.key) {
             const fin = computeServiceOrderFinancials(os);
             servicesTotal += fin.netServicesAndVisit;
@@ -224,7 +224,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpen
         });
 
         directSales.forEach(s => {
-          if (s.status !== 'cancelada' && s.date.slice(0, 7) === m.key) {
+          if (s.status !== 'cancelada' && String(s.date || '').slice(0, 7) === m.key) {
             salesTotal += Math.max(0, Number(s.total || 0));
           }
         });
@@ -250,7 +250,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpen
         let salesTotal = 0;
 
         realizedOrders.forEach(os => {
-          const osYear = (os.completionDate || os.openDate).slice(0, 4);
+          const osYear = String(os.completionDate || os.openDate || '').slice(0, 4);
           if (osYear === yr) {
             const fin = computeServiceOrderFinancials(os);
             servicesTotal += fin.netServicesAndVisit;
@@ -259,7 +259,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpen
         });
 
         directSales.forEach(s => {
-          if (s.status !== 'cancelada' && s.date.slice(0, 4) === yr) {
+          if (s.status !== 'cancelada' && String(s.date || '').slice(0, 4) === yr) {
             salesTotal += Math.max(0, Number(s.total || 0));
           }
         });
@@ -367,13 +367,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpen
   // =========================================================================
   const totalFleetCost = useMemo(() => {
     return vehicleExpenses
-      .filter(ve => ve.date.startsWith(selectedMonthYear))
+      .filter(ve => String(ve.date || '').startsWith(selectedMonthYear))
       .reduce((a, b) => a + Number(b.cost || 0), 0);
   }, [vehicleExpenses, selectedMonthYear]);
 
   const totalFixedCost = useMemo(() => {
     return generalExpenses
-      .filter(ge => ge.dueDate.startsWith(selectedMonthYear) && !isAutoPayrollExpense(ge))
+      .filter(ge => String(ge.dueDate || '').startsWith(selectedMonthYear) && !isAutoPayrollExpense(ge))
       .reduce((a, b) => a + Number(b.cost || 0), 0);
   }, [generalExpenses, selectedMonthYear]);
 

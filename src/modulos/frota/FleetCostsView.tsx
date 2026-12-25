@@ -186,10 +186,10 @@ export const FleetCostsView: React.FC = () => {
                     const kmRemainingOil = veh.nextOilChangeKm - veh.currentKm;
                     const isOilNear = kmRemainingOil <= 1500;
                     const vehicleMonthFuel = vehicleExpenses
-                      .filter(e => e.vehicleId === veh.id && e.category === 'combustivel' && e.date.startsWith(selectedMonthYear))
+                      .filter(e => e.vehicleId === veh.id && e.category === 'combustivel' && String(e.date || '').startsWith(selectedMonthYear))
                       .reduce((a, b) => a + b.cost, 0);
                     const vehicleMonthMnt = vehicleExpenses
-                      .filter(e => e.vehicleId === veh.id && e.category !== 'combustivel' && e.date.startsWith(selectedMonthYear))
+                      .filter(e => e.vehicleId === veh.id && e.category !== 'combustivel' && String(e.date || '').startsWith(selectedMonthYear))
                       .reduce((a, b) => a + b.cost, 0);
 
                     return (
@@ -249,11 +249,11 @@ export const FleetCostsView: React.FC = () => {
               const isOilNear = kmRemainingOil <= 1500;
 
               const vehicleMonthFuel = vehicleExpenses
-                .filter(e => e.vehicleId === veh.id && e.category === 'combustivel' && e.date.startsWith(selectedMonthYear))
+                .filter(e => e.vehicleId === veh.id && e.category === 'combustivel' && String(e.date || '').startsWith(selectedMonthYear))
                 .reduce((a, b) => a + b.cost, 0);
 
               const vehicleMonthMnt = vehicleExpenses
-                .filter(e => e.vehicleId === veh.id && e.category !== 'combustivel' && e.date.startsWith(selectedMonthYear))
+                .filter(e => e.vehicleId === veh.id && e.category !== 'combustivel' && String(e.date || '').startsWith(selectedMonthYear))
                 .reduce((a, b) => a + b.cost, 0);
 
               return (
@@ -767,10 +767,10 @@ export const FleetCostsView: React.FC = () => {
         const driver = employees.find(e => e.id === detailVehicle.assignedEmployeeId);
         const kmRemainingOil = detailVehicle.nextOilChangeKm - detailVehicle.currentKm;
         const vehicleMonthFuel = vehicleExpenses
-          .filter(e => e.vehicleId === detailVehicle.id && e.category === 'combustivel' && e.date.startsWith(selectedMonthYear))
+          .filter(e => e.vehicleId === detailVehicle.id && e.category === 'combustivel' && String(e.date || '').startsWith(selectedMonthYear))
           .reduce((a, b) => a + b.cost, 0);
         const vehicleMonthMnt = vehicleExpenses
-          .filter(e => e.vehicleId === detailVehicle.id && e.category !== 'combustivel' && e.date.startsWith(selectedMonthYear))
+          .filter(e => e.vehicleId === detailVehicle.id && e.category !== 'combustivel' && String(e.date || '').startsWith(selectedMonthYear))
           .reduce((a, b) => a + b.cost, 0);
 
         return (
