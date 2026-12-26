@@ -3790,23 +3790,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const batchImportProducts = (newProducts: Omit<Product, 'id'>[], mode: 'append' | 'replace'): number => {
-    const createdProducts: Product[] = newProducts.map((p, idx) => ({
-      ...p,
-      id: `prod-${Date.now()}-${idx}`
-    }));
+    const baseTs = Date.now();
+    const createdProducts: Product[] = newProducts
+      .filter((p) => Boolean((p.name || '').trim()))
+      .map((p, idx) => ({
+        ...p,
+        id: `prod-${baseTs}-${idx}`,
+        code: (p.code || '').trim() || `PRD-${baseTs.toString().slice(-4)}-${idx + 1}`,
+        name: (p.name || '').trim(),
+        category: (p.category || '').trim() || 'Geral',
+        unit: (p.unit || 'UN').trim().toUpperCase(),
+        ncm: (p.ncm || '0000.00.00').trim(),
+        costPrice: Number.isFinite(Number(p.costPrice)) ? Number(p.costPrice) : 0,
+        retailPrice: Number.isFinite(Number(p.retailPrice)) ? Number(p.retailPrice) : 0,
+        wholesalePrice: Number.isFinite(Number(p.wholesalePrice)) ? Number(p.wholesalePrice) : 0,
+        currentStock: Number.isFinite(Number(p.currentStock)) ? Math.round(Number(p.currentStock)) : 0,
+        minStock: Number.isFinite(Number(p.minStock)) ? Math.round(Number(p.minStock)) : 2,
+      }));
+
+    if (createdProducts.length === 0) return 0;
+
+    const previousSnapshot = products;
     if (mode === 'replace') {
       setProducts(createdProducts);
     } else {
-      setProducts(prev => [...prev, ...createdProducts]);
+      setProducts(prev => [...createdProducts, ...prev]);
     }
+
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.stock.batchCreateProducts(createdProducts, mode),
+        () => setProducts(previousSnapshot)
+      );
+    } else {
+      createdProducts.forEach((prod) => syncProductToCloud(prod));
+    }
+
     // Auto-adiciona na lista de taxonomias em ordem alfabética
-    newProducts.forEach(p => {
+    createdProducts.forEach(p => {
       if (p.category) addProductCategory(p.category);
       if (p.subcategory) addProductSubcategory(p.subcategory);
       if (p.brand) addProductBrand(p.brand);
       if (p.tags) p.tags.forEach(t => addProductTag(t));
     });
-    addAuditLog('Importação de Produtos/Estoque', `${createdProducts.length} produtos importados via backup.`);
+    addAuditLog('Importação de Produtos/Estoque', `${createdProducts.length} produtos importados em lote.`);
     return createdProducts.length;
   };
 

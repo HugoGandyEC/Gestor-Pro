@@ -49,6 +49,13 @@ import {
 import { DuplicateUploadModal } from '../../components/DuplicateUploadModal';
 import { UniversalProductReconciliationPanel } from '../estoque/UniversalProductReconciliationPanel';
 import { decodeTextFileSmart, parseDelimitedTable } from '../../utils/clientCsvImport';
+import {
+  ACCEPTED_PRODUCT_IMPORT_EXTENSIONS,
+  MAX_IMPORT_FILE_BYTES,
+  parseAnyXmlToTable,
+  parseJsonToTable,
+  parseSqlDumpToTable,
+} from '../../utils/productImportParser';
 
 export type ImportEntity = 
   | 'clients' 
@@ -174,16 +181,19 @@ const ENTITIES_CONFIG: EntityDefinition[] = [
     icon: Package,
     description: 'Estoque de reservatórios, bombas, conexões, marcas e custos.',
     fields: [
-      { key: 'code', label: 'Código SKU', required: true, sample: 'PROD-600L' },
+      { key: 'code', label: 'Código SKU', required: false, sample: 'PROD-600L' },
       { key: 'barcode', label: 'Código de Barras / EAN', required: false, sample: '7898912345601' },
       { key: 'name', label: 'Nome do Produto', required: true, sample: 'Reservatório Boiler 600L Alta Pressão' },
       { key: 'brand', label: 'Marca / Fabricante', required: false, sample: 'TermoMax' },
-      { key: 'category', label: 'Categoria', required: true, sample: 'Reservatórios Térmicos' },
+      { key: 'category', label: 'Categoria', required: false, sample: 'Reservatórios Térmicos' },
       { key: 'subcategory', label: 'Subcategoria', required: false, sample: 'Alta Pressão' },
-      { key: 'costPrice', label: 'Preço de Custo (R$)', required: true, sample: '1000.00' },
-      { key: 'retailPrice', label: 'Preço Varejo (R$)', required: true, sample: '1600.00' },
-      { key: 'currentStock', label: 'Estoque Atual', required: true, sample: '8' },
-      { key: 'unit', label: 'Unidade (UN, PC, MT)', required: false, sample: 'UN' }
+      { key: 'costPrice', label: 'Preço de Custo (R$)', required: false, sample: '1000.00' },
+      { key: 'retailPrice', label: 'Preço Varejo (R$)', required: false, sample: '1600.00' },
+      { key: 'wholesalePrice', label: 'Preço Atacado (R$)', required: false, sample: '1350.00' },
+      { key: 'currentStock', label: 'Estoque Atual', required: false, sample: '8' },
+      { key: 'minStock', label: 'Estoque Mínimo', required: false, sample: '2' },
+      { key: 'unit', label: 'Unidade (UN, PC, MT)', required: false, sample: 'UN' },
+      { key: 'ncm', label: 'NCM', required: false, sample: '8419.19.10' }
     ]
   }
 ];
@@ -702,6 +712,7 @@ export const UniversalDataImportView: React.FC = () => {
   const [pasteText, setPasteText] = useState('');
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Opções seletivas específicas para cadastro de produtos (sempre isolado do Financeiro)
@@ -769,9 +780,10 @@ export const UniversalDataImportView: React.FC = () => {
         const hNorm = norm(h);
         if (hNorm === fieldNorm || hNorm === fieldLabelNorm) return true;
         // Common aliases (com guarda para não confundir Tipo_Cliente ou Nome_Fantasia com Nome)
+        if (field.key === 'code' && (hNorm === 'codigo' || hNorm === 'cod' || hNorm === 'sku' || hNorm === 'cprod' || hNorm === 'referencia' || hNorm === 'ref' || hNorm.includes('codigoproduto'))) return true;
         if (field.key === 'tradeName' && hNorm.includes('fantasia')) return true;
         if (field.key === 'customerType' && (hNorm.includes('tipocliente') || hNorm === 'tipo' || hNorm.includes('varejo') || hNorm.includes('atacado') || hNorm.includes('perfil'))) return true;
-        if (field.key === 'name' && !hNorm.includes('tipo') && !hNorm.includes('fantasia') && (hNorm.includes('nome') || hNorm.includes('razao') || hNorm.includes('cliente') || hNorm.includes('descricao'))) return true;
+        if (field.key === 'name' && !hNorm.includes('tipo') && !hNorm.includes('fantasia') && (hNorm === 'xprod' || hNorm.includes('nome') || hNorm.includes('razao') || hNorm.includes('cliente') || hNorm.includes('produto') || hNorm.includes('descricao'))) return true;
         if (field.key === 'barcode' && (hNorm.includes('ean') || hNorm.includes('gtin') || hNorm.includes('barras') || hNorm.includes('barcode') || hNorm.includes('cean'))) return true;
         if (field.key === 'document' && (hNorm.includes('cpf') || hNorm.includes('cnpj') || hNorm.includes('documento') || hNorm === 'doc')) return true;
         if (field.key === 'rgIe' && (hNorm === 'rg' || hNorm === 'ie' || hNorm.includes('rgie') || hNorm.includes('inscricao'))) return true;
@@ -782,12 +794,18 @@ export const UniversalDataImportView: React.FC = () => {
         if (field.key === 'number' && (hNorm === 'numero' || hNorm === 'num' || hNorm === 'nro')) return true;
         if (field.key === 'neighborhood' && hNorm.includes('bairro')) return true;
         if (field.key === 'standardPrice' && (hNorm.includes('preco') || hNorm.includes('valor') || hNorm.includes('total'))) return true;
-        if (field.key === 'costPrice' && (hNorm.includes('custo') || hNorm.includes('compra'))) return true;
-        if (field.key === 'retailPrice' && (hNorm.includes('venda') || hNorm.includes('varejo') || hNorm.includes('preco'))) return true;
-        if (field.key === 'currentStock' && (hNorm.includes('estoque') || hNorm.includes('qtd') || hNorm.includes('quantidade'))) return true;
+        if (field.key === 'costPrice' && (hNorm === 'vuncom' || hNorm.includes('custo') || hNorm.includes('compra'))) return true;
+        if (field.key === 'wholesalePrice' && (hNorm.includes('atacado') || hNorm.includes('revenda'))) return true;
+        if (field.key === 'retailPrice' && !hNorm.includes('atacado') && !hNorm.includes('custo') && (hNorm.includes('venda') || hNorm.includes('varejo') || hNorm.includes('preco'))) return true;
+        if (field.key === 'minStock' && (hNorm.includes('estoquemin') || hNorm.includes('minimo'))) return true;
+        if (field.key === 'currentStock' && !hNorm.includes('min') && (hNorm === 'qcom' || hNorm.includes('estoque') || hNorm.includes('saldo') || hNorm.includes('qtd') || hNorm.includes('quantidade'))) return true;
+        if (field.key === 'unit' && (hNorm === 'ucom' || hNorm === 'un' || hNorm === 'unid' || hNorm.includes('unidade'))) return true;
+        if (field.key === 'ncm' && (hNorm === 'ncm' || hNorm.includes('codigoncm'))) return true;
+        if (field.key === 'brand' && (hNorm.includes('marca') || hNorm.includes('fabricante'))) return true;
+        if (field.key === 'subcategory' && (hNorm.includes('subcat') || hNorm.includes('subgrupo'))) return true;
         if (field.key === 'city' && (hNorm.includes('cidade') || hNorm.includes('municipio'))) return true;
         if (field.key === 'state' && (hNorm === 'uf' || hNorm.includes('estado'))) return true;
-        if (field.key === 'category' && (hNorm.includes('categoria') || hNorm.includes('grupo') || hNorm.includes('tipo'))) return true;
+        if (field.key === 'category' && !hNorm.includes('sub') && (hNorm.includes('categoria') || hNorm.includes('grupo') || hNorm.includes('departamento'))) return true;
         return false;
       });
 
@@ -805,79 +823,13 @@ export const UniversalDataImportView: React.FC = () => {
     return { headers: parsed.headers, rows: parsed.rows };
   };
 
-  // SQL Dump Parser (INSERT INTO table VALUES (...))
-  const parseSqlDump = (sql: string) => {
-    const rows: Record<string, any>[] = [];
-    let headers: string[] = [];
+  // SQL Dump Parser (INSERT INTO table VALUES (...)) com suporte a aspas/vírgulas internas
+  const parseSqlDump = (sql: string) => parseSqlDumpToTable(sql);
 
-    // Match INSERT INTO table (col1, col2) VALUES (...)
-    const insertRegex = /INSERT\s+INTO\s+[`"']?\w+[`"']?\s*(?:\(([^)]+)\))?\s*VALUES\s*([\s\S]+?);/gi;
-    let match;
-
-    while ((match = insertRegex.exec(sql)) !== null) {
-      const explicitCols = match[1] 
-        ? match[1].split(',').map(c => c.trim().replace(/[`"']/g, '')) 
-        : null;
-      
-      const valuesBlock = match[2];
-      const tupleRegex = /\(([^)]+)\)/g;
-      let tupleMatch;
-
-      while ((tupleMatch = tupleRegex.exec(valuesBlock)) !== null) {
-        const rawValues = tupleMatch[1].split(',').map(v => {
-          let val = v.trim();
-          if ((val.startsWith("'") && val.endsWith("'")) || (val.startsWith('"') && val.endsWith('"'))) {
-            val = val.substring(1, val.length - 1);
-          }
-          if (val === 'NULL') return '';
-          return val;
-        });
-
-        if (!headers.length) {
-          headers = explicitCols || rawValues.map((_, i) => `Coluna_${i + 1}`);
-        }
-
-        const row: Record<string, any> = {};
-        headers.forEach((h, idx) => {
-          row[h] = rawValues[idx] || '';
-        });
-        rows.push(row);
-      }
-    }
-
-    return { headers, rows };
-  };
-
-  // XML Parser (<cliente>...</cliente> or <row>...)
+  // XML Parser (NF-e SEFAZ <det><prod> ou catálogos genéricos <produto>/<registro>/<row>)
   const parseXmlString = (xmlString: string) => {
-    try {
-      const parser = new DOMParser();
-      const xmlDoc = parser.parseFromString(xmlString, 'text/xml');
-      const root = xmlDoc.documentElement;
-      const childNodes = Array.from(root.children);
-
-      if (childNodes.length === 0) return { headers: [], rows: [] };
-
-      // Find common child nodes
-      const headerSet = new Set<string>();
-      const rows: Record<string, any>[] = [];
-
-      childNodes.forEach(node => {
-        const row: Record<string, any> = {};
-        Array.from(node.children).forEach(child => {
-          headerSet.add(child.tagName);
-          row[child.tagName] = child.textContent?.trim() || '';
-        });
-        if (Object.keys(row).length > 0) {
-          rows.push(row);
-        }
-      });
-
-      const headers = Array.from(headerSet);
-      return { headers, rows };
-    } catch {
-      return { headers: [], rows: [] };
-    }
+    const parsed = parseAnyXmlToTable(xmlString);
+    return { headers: parsed.headers, rows: parsed.rows };
   };
 
   // PDF Text Extractor & Table Reader
@@ -930,9 +882,14 @@ export const UniversalDataImportView: React.FC = () => {
     setFeedbackMessage(null);
 
     try {
-      const ext = file.name.split('.').pop()?.toLowerCase();
+      if (file.size > MAX_IMPORT_FILE_BYTES) {
+        setFeedbackMessage({ type: 'error', text: 'Arquivo muito grande (máximo permitido: 20 MB).' });
+        return;
+      }
 
-      if (ext === 'xlsx' || ext === 'xls') {
+      const ext = file.name.split('.').pop()?.toLowerCase() || '';
+
+      if (['xlsx', 'xls', 'xlsm', 'xlsb', 'ods'].includes(ext)) {
         const data = await file.arrayBuffer();
         const workbook = XLSX.read(data, { type: 'array' });
         const firstSheetName = workbook.SheetNames[0];
@@ -944,9 +901,9 @@ export const UniversalDataImportView: React.FC = () => {
           setParsedHeaders(headers);
           setParsedRows(jsonRows);
           autoMapColumns(headers, currentEntityConfig);
-          setFeedbackMessage({ type: 'success', text: `Arquivo Excel "${file.name}" carregado com sucesso (${jsonRows.length} linhas encontradas).` });
+          setFeedbackMessage({ type: 'success', text: `Planilha "${file.name}" carregada com sucesso (${jsonRows.length} linhas encontradas).` });
         } else {
-          setFeedbackMessage({ type: 'error', text: 'A planilha do Excel está vazia.' });
+          setFeedbackMessage({ type: 'error', text: 'A planilha selecionada está vazia.' });
         }
       } else if (ext === 'pdf') {
         const res = await parsePdfContent(file);
@@ -961,7 +918,7 @@ export const UniversalDataImportView: React.FC = () => {
           setFeedbackMessage({ type: 'error', text: 'O PDF não possui camadas de texto simples legíveis. Você pode copiar o texto da lista do PDF e colar na janela abaixo.' });
         }
       } else if (ext === 'xml') {
-        const text = await file.text();
+        const text = await decodeTextFileSmart(file);
         const res = parseXmlString(text);
         if (res.rows.length > 0) {
           setParsedHeaders(res.headers);
@@ -971,8 +928,19 @@ export const UniversalDataImportView: React.FC = () => {
         } else {
           setFeedbackMessage({ type: 'error', text: 'Nenhum registro compatível encontrado no XML.' });
         }
+      } else if (ext === 'json') {
+        const text = await decodeTextFileSmart(file);
+        const res = parseJsonToTable(text);
+        if (res.rows.length > 0) {
+          setParsedHeaders(res.headers);
+          setParsedRows(res.rows);
+          autoMapColumns(res.headers, currentEntityConfig);
+          setFeedbackMessage({ type: 'success', text: `Arquivo JSON "${file.name}" processado (${res.rows.length} registros encontrados).` });
+        } else {
+          setFeedbackMessage({ type: 'error', text: 'Nenhum registro compatível encontrado no arquivo JSON.' });
+        }
       } else if (ext === 'sql') {
-        const text = await file.text();
+        const text = await decodeTextFileSmart(file);
         const res = parseSqlDump(text);
         if (res.rows.length > 0) {
           setParsedHeaders(res.headers);
@@ -983,16 +951,26 @@ export const UniversalDataImportView: React.FC = () => {
           setFeedbackMessage({ type: 'error', text: 'Nenhum comando INSERT encontrado no arquivo SQL.' });
         }
       } else {
-        // CSV or TXT com detecção automática de UTF-8 / Windows-1252 (Excel BR)
+        // CSV, TSV ou TXT com detecção automática de UTF-8 / Windows-1252 (Excel BR)
         const text = await decodeTextFileSmart(file);
-        const res = parseDelimitedText(text);
+        const trimmed = text.trim();
+        let res: { headers: string[]; rows: Record<string, any>[] };
+        if (trimmed.startsWith('<')) {
+          res = parseXmlString(trimmed);
+        } else if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+          res = parseJsonToTable(trimmed);
+        } else if (/INSERT\s+(?:IGNORE\s+)?INTO\s+/i.test(trimmed)) {
+          res = parseSqlDump(trimmed);
+        } else {
+          res = parseDelimitedText(text);
+        }
         if (res.rows.length > 0) {
           setParsedHeaders(res.headers);
           setParsedRows(res.rows);
           autoMapColumns(res.headers, currentEntityConfig);
           setFeedbackMessage({ type: 'success', text: `Arquivo "${file.name}" carregado com sucesso (${res.rows.length} linhas encontradas).` });
         } else {
-          setFeedbackMessage({ type: 'error', text: 'Arquivo de texto/CSV sem linhas legíveis.' });
+          setFeedbackMessage({ type: 'error', text: 'Arquivo sem linhas legíveis ou estrutura compatível.' });
         }
       }
     } catch (err: any) {
@@ -1003,11 +981,7 @@ export const UniversalDataImportView: React.FC = () => {
     }
   };
 
-  // Main File Upload Handler with Duplicate Check
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const handleSelectedFile = async (file: File) => {
     try {
       const checksum = await generateFileChecksum(file);
       setLoadedFileChecksum(checksum);
@@ -1038,6 +1012,22 @@ export const UniversalDataImportView: React.FC = () => {
       await processFileContent(file, checksum);
     } catch (err: any) {
       setFeedbackMessage({ type: 'error', text: `Erro ao analisar arquivo: ${err?.message || 'Falha de leitura'}` });
+    }
+  };
+
+  // Main File Upload Handler with Duplicate Check
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await handleSelectedFile(file);
+  };
+
+  const handleFileDrop = async (e: React.DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      await handleSelectedFile(file);
     }
   };
 
@@ -1221,29 +1211,41 @@ export const UniversalDataImportView: React.FC = () => {
         }));
         importedCount = batchImportPayments(mappedPayments, importMode);
       } else if (selectedEntity === 'products') {
-        const mappedProducts = rowsToImport.map(row => {
-          const parsedCost = productSkipCost ? 0 : parseBrNumber(row[columnMapping['costPrice']]);
-          const parsedRetail = productImportSalePrices ? parseBrNumber(row[columnMapping['retailPrice']]) : 0;
-          const parsedWholesale = productImportSalePrices ? Number((parsedRetail * 0.85).toFixed(2)) : 0;
-          const parsedStock = productZeroStock ? 0 : (parseInt(String(row[columnMapping['currentStock']] || '0'), 10) || 0);
-          return {
-            code: String(row[columnMapping['code']] || '').trim() || `PRD-${Math.floor(100 + Math.random() * 900)}`,
-            name: String(row[columnMapping['name']] || '').trim() || 'Produto Importado',
-            brand: String(row[columnMapping['brand']] || '').trim() || undefined,
-            category: String(row[columnMapping['category']] || '').trim() || 'Peças Gerais',
-            subcategory: String(row[columnMapping['subcategory']] || '').trim() || undefined,
-            costPrice: parsedCost,
-            retailPrice: parsedRetail,
-            wholesalePrice: parsedWholesale,
-            currentStock: parsedStock,
-            minStock: 2,
-            unit: String(row[columnMapping['unit']] || 'UN').trim().toUpperCase(),
-            ncm: '8419.19.10',
-            icmsRate: 18,
-            pisRate: 1.65,
-            cofinsRate: 7.6
-          };
-        });
+        const mappedProducts = rowsToImport
+          .filter(row => Boolean(String(row[columnMapping['name']] || '').trim()))
+          .map((row, idx) => {
+            const parsedCost = productSkipCost ? 0 : parseBrNumber(row[columnMapping['costPrice']]);
+            const parsedRetail = productImportSalePrices ? parseBrNumber(row[columnMapping['retailPrice']]) : 0;
+            const rawWholesale = productImportSalePrices && columnMapping['wholesalePrice']
+              ? parseBrNumber(row[columnMapping['wholesalePrice']])
+              : 0;
+            const parsedWholesale = productImportSalePrices
+              ? (rawWholesale > 0 ? rawWholesale : Number((parsedRetail * 0.85).toFixed(2)))
+              : 0;
+            const parsedStock = productZeroStock ? 0 : Math.max(0, Math.round(parseBrNumber(row[columnMapping['currentStock']])));
+            const parsedMinStock = columnMapping['minStock']
+              ? Math.max(0, Math.round(parseBrNumber(row[columnMapping['minStock']])))
+              : 2;
+            const rawBarcode = String(row[columnMapping['barcode']] || '').trim();
+            return {
+              code: String(row[columnMapping['code']] || '').trim() || `PRD-${String(idx + 1).padStart(4, '0')}`,
+              barcode: rawBarcode && rawBarcode.toUpperCase() !== 'SEM GTIN' ? rawBarcode : undefined,
+              name: String(row[columnMapping['name']] || '').trim(),
+              brand: String(row[columnMapping['brand']] || '').trim() || undefined,
+              category: String(row[columnMapping['category']] || '').trim() || 'Geral',
+              subcategory: String(row[columnMapping['subcategory']] || '').trim() || undefined,
+              costPrice: parsedCost,
+              retailPrice: parsedRetail,
+              wholesalePrice: parsedWholesale,
+              currentStock: parsedStock,
+              minStock: parsedMinStock || 2,
+              unit: String(row[columnMapping['unit']] || 'UN').trim().toUpperCase(),
+              ncm: String(row[columnMapping['ncm']] || '').trim() || '0000.00.00',
+              icmsRate: 18,
+              pisRate: 1.65,
+              cofinsRate: 7.6
+            };
+          });
         importedCount = batchImportProducts(mappedProducts, importMode);
       }
 
@@ -1609,16 +1611,16 @@ export const UniversalDataImportView: React.FC = () => {
         </div>
       </div>
 
-      {/* Step 2: Upload Area supporting CSV, XLS, XLSX, TXT, PDF, XML, SQL */}
+      {/* Step 2: Upload Area supporting ALL valid import formats */}
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div>
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <UploadCloud className="w-4 h-4 text-blue-600" />
-              2. Carregar Arquivo de Backup ou Relatório (CSV, XLS, XLSX, TXT, PDF, XML, SQL)
+              2. Carregar Arquivo de Importação (Excel, ODS, CSV, TSV, TXT, XML, JSON, SQL, PDF)
             </h2>
             <p className="text-xs text-slate-500">
-              O sistema detecta automaticamente o delimitador, colunas e extrai as linhas para {currentEntityConfig.label}.
+              O sistema detecta automaticamente o formato, delimitador, acentuação e colunas para {currentEntityConfig.label}.
             </p>
           </div>
 
@@ -1633,11 +1635,23 @@ export const UniversalDataImportView: React.FC = () => {
         </div>
 
         {/* Drag and Drop Zone */}
-        <label className="border-2 border-dashed border-slate-300 hover:border-[#53383e] hover:bg-slate-50/60 rounded-2xl p-8 flex flex-col items-center justify-center text-center cursor-pointer transition-all">
+        <label
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragOver(true);
+          }}
+          onDragLeave={() => setIsDragOver(false)}
+          onDrop={handleFileDrop}
+          className={`border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center text-center cursor-pointer transition-all ${
+            isDragOver
+              ? 'border-[#53383e] bg-[#f6eff1]/60'
+              : 'border-slate-300 hover:border-[#53383e] hover:bg-slate-50/60'
+          }`}
+        >
           <input
             ref={fileInputRef}
             type="file"
-            accept=".csv,.xlsx,.xls,.txt,.pdf,.xml,.sql"
+            accept={ACCEPTED_PRODUCT_IMPORT_EXTENSIONS}
             className="hidden"
             onChange={handleFileUpload}
           />
@@ -1647,15 +1661,16 @@ export const UniversalDataImportView: React.FC = () => {
           <span className="text-sm font-bold text-slate-800">
             Clique para selecionar ou arraste o arquivo do seu computador
           </span>
-          <span className="text-xs text-slate-500 mt-1 max-w-md">
-            Formatos aceitos: <strong>.csv, .xlsx, .xls, .txt, .pdf, .xml, .sql</strong>.
+          <span className="text-xs text-slate-500 mt-1 max-w-lg">
+            Formatos aceitos: <strong>.xlsx, .xls, .xlsm, .xlsb, .ods, .csv, .tsv, .txt, .xml (NF-e e Catálogo), .json, .sql, .pdf</strong>.
           </span>
           <div className="flex items-center gap-2 mt-3 flex-wrap justify-center">
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">Excel / Planilhas</span>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">Excel / ODS</span>
             <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Listas & Tabelas PDF</span>
             <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200">Dumps SQL</span>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">XML Export</span>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">CSV & TXT</span>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">XML / NF-e</span>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">JSON</span>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">CSV, TSV & TXT</span>
           </div>
         </label>
 

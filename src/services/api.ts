@@ -592,6 +592,19 @@ export const erpApi = {
       const res = await apiClient.post<unknown>('/estoque/produtos', payload);
       return unwrapItemPayload<Product>(res, payload);
     },
+    async batchCreateProducts(
+      products: Product[],
+      mode: 'append' | 'replace' = 'append'
+    ): Promise<{ importedCount: number; products: Product[] }> {
+      const res = await apiClient.post<{ importedCount?: number; products?: Product[] }>(
+        '/estoque/produtos/lote',
+        { products, mode }
+      );
+      return {
+        importedCount: res?.importedCount ?? products.length,
+        products: Array.isArray(res?.products) ? res.products : products,
+      };
+    },
     async updateProduct(id: string, payload: Partial<Product>): Promise<Product> {
       const res = await apiClient.put<unknown>(`/estoque/produtos/${encodeId(id)}`, payload);
       return unwrapItemPayload<Product>(res, payload as Product);

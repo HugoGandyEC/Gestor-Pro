@@ -1228,6 +1228,79 @@ export function createMysqlApiRouter(): Router {
     }
   });
 
+  router.post('/estoque/produtos/lote', async (req: Request, res: Response) => {
+    const rawProducts = Array.isArray(req.body?.products)
+      ? (req.body.products as unknown[])
+      : Array.isArray(req.body)
+      ? (req.body as unknown[])
+      : null;
+    const mode = req.body?.mode === 'replace' ? 'replace' : 'append';
+
+    if (!rawProducts || rawProducts.length === 0) {
+      res.status(400).json({ message: 'Nenhum produto válido informado para importação em lote.' });
+      return;
+    }
+    if (rawProducts.length > 2000) {
+      res.status(400).json({ message: 'Limite de 2.000 produtos por lote. Divida o arquivo em lotes menores.' });
+      return;
+    }
+
+    const pool = getMysqlPool();
+    let conn: Awaited<ReturnType<typeof pool.getConnection>> | null = null;
+    try {
+      conn = await pool.getConnection();
+      await conn.beginTransaction();
+
+      if (mode === 'replace') {
+        await conn.execute('DELETE FROM products');
+      }
+
+      const savedRecords: EntityRecord[] = [];
+      for (const item of rawProducts) {
+        const rec = ensureRecordObject(item, 'prod');
+        if (!rec || !toText(rec.name, 255).trim()) continue;
+        await conn.execute(
+          `INSERT INTO products
+            (id, code, barcode, name, category, current_stock, cost_price, retail_price, payload)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+            code = VALUES(code), barcode = VALUES(barcode), name = VALUES(name), category = VALUES(category),
+            current_stock = VALUES(current_stock), cost_price = VALUES(cost_price), retail_price = VALUES(retail_price),
+            payload = VALUES(payload)`,
+          [
+            rec.id,
+            toText(rec.code || rec.sku, 120),
+            toText(rec.barcode, 120),
+            toText(rec.name, 255),
+            toText(rec.category, 120),
+            toNumber(rec.currentStock),
+            toNumber(rec.costPrice),
+            toNumber(rec.retailPrice),
+            JSON.stringify(rec)
+          ]
+        );
+        savedRecords.push(rec);
+      }
+
+      await conn.commit();
+      res.status(201).json({
+        importedCount: savedRecords.length,
+        products: savedRecords
+      });
+    } catch (err) {
+      if (conn) {
+        try {
+          await conn.rollback();
+        } catch {}
+      }
+      handleDbError(res, err, 'Erro ao importar lote de produtos no MySQL.');
+    } finally {
+      if (conn) {
+        conn.release();
+      }
+    }
+  });
+
   router.put('/estoque/produtos/:id', async (req: Request, res: Response) => {
     try {
       const id = String(req.params.id);

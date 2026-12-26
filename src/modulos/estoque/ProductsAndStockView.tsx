@@ -37,7 +37,9 @@ import {
   SlidersHorizontal,
   ExternalLink,
   Link2,
-  Mail
+  Mail,
+  Download,
+  FileSpreadsheet
 } from 'lucide-react';
 import { useApp, formatBRL } from '../../context/AppContext';
 import { Product, ParsedXmlNFe } from '../../types';
@@ -45,7 +47,8 @@ import { NFeImportStagingModal } from './NFeImportStagingModal';
 import { GmailNfeSearchModal } from './GmailNfeSearchModal';
 import { 
   checkDuplicateUpload, 
-  generateFileChecksum, 
+  generateFileChecksum,
+  registerUploadedFile,
   UploadedFileRecord 
 } from '../../services/fileUploadTracker';
 import { DuplicateUploadModal } from '../../components/DuplicateUploadModal';
@@ -59,6 +62,15 @@ import { ProductSupplierMappingsBox } from './ProductSupplierMappingsBox';
 import { SupplierMappingsTab } from './SupplierMappingsTab';
 import { StockImportHistoryTab } from './StockImportHistoryTab';
 import { SupplierPurchasesReportTab } from './SupplierPurchasesReportTab';
+import {
+  ACCEPTED_PRODUCT_IMPORT_EXTENSIONS,
+  PRODUCT_CSV_TEMPLATE,
+  downloadProductExcelTemplate,
+  parseProductImportFile,
+  buildProductPreviewFromRows,
+  type ProductDuplicatePolicy,
+  type ProductImportParseResult,
+} from '../../utils/productImportParser';
 
 export const ProductsAndStockView: React.FC = () => {
   const { 
@@ -67,6 +79,7 @@ export const ProductsAndStockView: React.FC = () => {
     addProduct, 
     updateProduct, 
     deleteProduct, 
+    batchImportProducts,
     parseNFeXml,
     importNFeXml,
     applyBulkMarginsToAllProducts,
@@ -196,9 +209,15 @@ export const ProductsAndStockView: React.FC = () => {
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [selectedProductForHistory, setSelectedProductForHistory] = useState<Product | null>(null);
 
-  // XML Import State
+  // Universal & XML Product Import State
   const [xmlText, setXmlText] = useState('');
   const [xmlResult, setXmlResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [isImportingFile, setIsImportingFile] = useState(false);
+  const [isDragOverImport, setIsDragOverImport] = useState(false);
+  const [fileImportPreview, setFileImportPreview] = useState<ProductImportParseResult | null>(null);
+  const [importFileMeta, setImportFileMeta] = useState<{ size: number; checksum: string } | null>(null);
+  const [importDuplicatePolicy, setImportDuplicatePolicy] = useState<ProductDuplicatePolicy>('skip');
+  const [autoCalcMarginsOnImport, setAutoCalcMarginsOnImport] = useState(true);
 
   const sampleXmlExample = `<?xml version="1.0" encoding="UTF-8"?>
 <nfeProc versao="4.00" xmlns="http://www.portalfiscal.inf.br/nfe">
@@ -592,54 +611,219 @@ export const ProductsAndStockView: React.FC = () => {
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processProductImportFile = async (file: File) => {
+    setIsImportingFile(true);
+    setXmlResult(null);
+    setFileImportPreview(null);
 
     try {
       const checksum = await generateFileChecksum(file);
-      const content = await file.text();
-      setXmlText(content);
+      const parsed = await parseProductImportFile(file, products, {
+        autoCalculateMargins: autoCalcMarginsOnImport,
+      });
 
-      const res = parseNFeXml(content);
-      if (res.success && res.parsedNFe) {
-        const nfe = res.parsedNFe;
-        const dupCheck = checkDuplicateUpload({
-          chNFe: nfe.chNFe,
-          nNF: nfe.nNF,
-          supplierCnpj: nfe.supplier.cnpj,
-          fileName: file.name,
-          fileSize: file.size,
-          checksum,
-          category: 'nfe_xml'
-        });
-
-        if (dupCheck.isDuplicate && dupCheck.record) {
-          setDuplicateUploadState({
-            isOpen: true,
-            record: dupCheck.record,
+      // Se for NF-e SEFAZ válida (.xml), encaminha para o fluxo completo de conferência fiscal (NFeImportStagingModal)
+      if (parsed.fileKind === 'nfe_xml' && parsed.nfeRawXml) {
+        setXmlText(parsed.nfeRawXml);
+        const res = parseNFeXml(parsed.nfeRawXml);
+        if (res.success && res.parsedNFe) {
+          const nfe = res.parsedNFe;
+          const dupCheck = checkDuplicateUpload({
+            chNFe: nfe.chNFe,
+            nNF: nfe.nNF,
+            supplierCnpj: nfe.supplier.cnpj,
             fileName: file.name,
             fileSize: file.size,
-            onProceed: () => {
-              setStagingNFe(nfe);
-              setIsStagingModalOpen(true);
-              setXmlResult(null);
-            }
+            checksum,
+            category: 'nfe_xml'
           });
+
+          if (dupCheck.isDuplicate && dupCheck.record) {
+            setDuplicateUploadState({
+              isOpen: true,
+              record: dupCheck.record,
+              fileName: file.name,
+              fileSize: file.size,
+              onProceed: () => {
+                setStagingNFe(nfe);
+                setIsStagingModalOpen(true);
+                setXmlResult(null);
+              }
+            });
+            return;
+          }
+
+          setStagingNFe(nfe);
+          setIsStagingModalOpen(true);
+          setXmlResult(null);
           return;
         }
-
-        setStagingNFe(nfe);
-        setIsStagingModalOpen(true);
-        setXmlResult(null);
-      } else {
-        setXmlResult({ success: false, message: res.message });
       }
+
+      if (parsed.validRows.length === 0 && parsed.duplicateRows.length === 0) {
+        setXmlResult({
+          success: false,
+          message:
+            parsed.errors.length > 0
+              ? `Nenhum produto válido encontrado em "${file.name}". ${parsed.errors[0].reason}`
+              : `Nenhum produto compatível foi encontrado em "${file.name}". Verifique se o arquivo possui colunas como Nome, Código, Preço e Estoque.`
+        });
+        return;
+      }
+
+      const dupCheck = checkDuplicateUpload({
+        fileName: file.name,
+        fileSize: file.size,
+        checksum,
+        category: 'cadastro_upload',
+        entity: 'products'
+      });
+
+      const applyPreview = () => {
+        setFileImportPreview(parsed);
+        setImportFileMeta({ size: file.size, checksum });
+        setXmlResult(null);
+      };
+
+      if (dupCheck.isDuplicate && dupCheck.record) {
+        setDuplicateUploadState({
+          isOpen: true,
+          record: dupCheck.record,
+          fileName: file.name,
+          fileSize: file.size,
+          onProceed: applyPreview
+        });
+        return;
+      }
+
+      applyPreview();
     } catch (err: any) {
-      alert(`Erro ao ler arquivo XML: ${err?.message || 'Arquivo corrompido'}`);
+      setXmlResult({
+        success: false,
+        message: `Erro ao ler o arquivo "${file.name}": ${err?.message || 'Formato não suportado ou corrompido.'}`
+      });
+    } finally {
+      setIsImportingFile(false);
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      await processProductImportFile(file);
     } finally {
       if (e.target) e.target.value = '';
     }
+  };
+
+  const handleFileDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragOverImport(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      await processProductImportFile(file);
+    }
+  };
+
+  const handleDownloadProductCsvTemplate = () => {
+    const blob = new Blob(['\uFEFF' + PRODUCT_CSV_TEMPLATE], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', 'modelo_importacao_produtos.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleToggleAutoCalcMargins = (checked: boolean) => {
+    setAutoCalcMarginsOnImport(checked);
+    if (fileImportPreview) {
+      const rebuilt = buildProductPreviewFromRows(
+        fileImportPreview.headers,
+        fileImportPreview.rawRows,
+        products,
+        { autoCalculateMargins: checked }
+      );
+      setFileImportPreview({
+        ...fileImportPreview,
+        ...rebuilt,
+      });
+    }
+  };
+
+  const handleConfirmFileProductsImport = () => {
+    if (!fileImportPreview) return;
+
+    const toCreate: Omit<Product, 'id'>[] = [...fileImportPreview.validRows.map((r) => r.product)];
+    let updatedCount = 0;
+
+    if (importDuplicatePolicy === 'allow') {
+      toCreate.push(...fileImportPreview.duplicateRows.map((r) => r.product));
+    } else if (importDuplicatePolicy === 'update') {
+      fileImportPreview.duplicateRows.forEach((row) => {
+        if (row.existingProductId) {
+          updateProduct(row.existingProductId, row.product);
+          updatedCount += 1;
+        } else {
+          toCreate.push(row.product);
+        }
+      });
+    }
+
+    const createdCount = toCreate.length > 0 ? batchImportProducts(toCreate, 'append') : 0;
+    const totalAffected = createdCount + updatedCount;
+
+    if (totalAffected === 0) {
+      setXmlResult({
+        success: false,
+        message: 'Nenhum produto novo para importar (todos os itens já existem no catálogo).'
+      });
+      return;
+    }
+
+    registerUploadedFile({
+      fileName: fileImportPreview.fileName,
+      fileSize: importFileMeta?.size || 0,
+      checksum: importFileMeta?.checksum || `prod_${Date.now()}`,
+      category: 'cadastro_upload',
+      entity: 'products',
+      recordCount: totalAffected,
+      metadata: {
+        fileKind: fileImportPreview.fileKind,
+        duplicatePolicy: importDuplicatePolicy,
+      },
+    });
+
+    const parts: string[] = [];
+    if (createdCount > 0) parts.push(`${createdCount} produto(s) cadastrado(s)`);
+    if (updatedCount > 0) parts.push(`${updatedCount} produto(s) atualizado(s)`);
+    if (importDuplicatePolicy === 'skip' && fileImportPreview.duplicateRows.length > 0) {
+      parts.push(`${fileImportPreview.duplicateRows.length} duplicado(s) ignorado(s)`);
+    }
+
+    setXmlResult({
+      success: true,
+      message: `Importação concluída (${fileImportPreview.fileName}): ${parts.join(', ')}.`,
+    });
+    setFileImportPreview(null);
+    setImportFileMeta(null);
+  };
+
+  const handleProcessPastedContent = async () => {
+    const trimmed = xmlText.trim();
+    if (!trimmed) {
+      setXmlResult({ success: false, message: 'Cole um conteúdo XML, CSV, JSON ou SQL antes de processar.' });
+      return;
+    }
+    const pseudoFile = new File(
+      [trimmed],
+      trimmed.startsWith('<') ? 'colado.xml' : trimmed.startsWith('[') || trimmed.startsWith('{') ? 'colado.json' : 'colado.csv',
+      { type: 'text/plain;charset=utf-8' }
+    );
+    await processProductImportFile(pseudoFile);
   };
 
   const handleStagingSuccess = (msg: string) => {
@@ -652,12 +836,13 @@ export const ProductsAndStockView: React.FC = () => {
   const filteredProducts = products.filter(p => {
     const q = searchTerm.toLowerCase();
     const matchesSearch = 
-      p.name.toLowerCase().includes(q) || 
-      p.code.toLowerCase().includes(q) ||
-      p.ncm.includes(searchTerm) ||
+      (p.name || '').toLowerCase().includes(q) || 
+      (p.code || '').toLowerCase().includes(q) ||
+      (p.barcode || '').toLowerCase().includes(q) ||
+      (p.ncm || '').includes(searchTerm) ||
       (p.brand && p.brand.toLowerCase().includes(q)) ||
       (p.subcategory && p.subcategory.toLowerCase().includes(q)) ||
-      (p.tags && p.tags.some(t => t.toLowerCase().includes(q)));
+      (p.tags && p.tags.some(t => (t || '').toLowerCase().includes(q)));
 
     const matchesCat = categoryFilter === 'todas' || p.category === categoryFilter;
     const matchesBrand = brandFilter === 'todas' || p.brand === brandFilter;
@@ -734,10 +919,10 @@ export const ProductsAndStockView: React.FC = () => {
 
           <button
             onClick={() => setActiveTab('xml')}
-            className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#363739] bg-white border border-[#d8d8d8] rounded-lg hover:bg-[#f4f5f6] transition-colors shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#363739] bg-white border border-[#d8d8d8] rounded-lg hover:bg-[#f4f5f6] transition-colors shadow-xs cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5 text-[#53383e]" />
-            <span>Importar XML NF-e</span>
+            <span>Importar Produtos</span>
           </button>
 
           {currentRole !== 'tecnico' && (
@@ -772,11 +957,11 @@ export const ProductsAndStockView: React.FC = () => {
         </button>
         <button
           onClick={() => setActiveTab('xml')}
-          className={`hidden md:inline-flex px-3.5 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+          className={`inline-flex px-3.5 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
             activeTab === 'xml' ? 'bg-[#53383e] text-white shadow-xs' : 'text-[#363739] hover:bg-[#d8d8d8]/50'
           }`}
         >
-          Importador NF-e XML
+          Importar Produtos
         </button>
         <button
           onClick={() => setActiveTab('mappings')}
@@ -1419,34 +1604,53 @@ export const ProductsAndStockView: React.FC = () => {
         </div>
       )}
 
-      {/* Tab: XML NF-e Importer */}
+      {/* Tab: Importador Universal de Produtos (XML NF-e, Excel, CSV, ODS, JSON, SQL, TXT, PDF) */}
       {activeTab === 'xml' && (
         <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-6">
-          <div className="flex items-start justify-between border-b border-slate-100 pb-4">
+          <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
               <div className="flex items-center gap-2">
-                <FileCode className="w-5 h-5 text-indigo-600" />
+                <FileSpreadsheet className="w-5 h-5 text-indigo-600" />
                 <h2 className="text-base font-bold text-slate-900">
-                  Importador Automático de XML de NF-e de Compra
+                  Importador de Produtos (NF-e XML, Excel, CSV, JSON, SQL, TXT e PDF)
                 </h2>
               </div>
               <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed">
-                Ao carregar a NF-e do fornecedor, o sistema lê automaticamente os dados da nota fiscal, cadastra ou atualiza os produtos no estoque, recalcula o custo e gera a Conta a Pagar vinculada ao CNPJ do fornecedor.
+                Envie uma nota fiscal <strong>XML (NF-e 4.0)</strong> para dar entrada com conferência fiscal e financeiro, ou carregue planilhas e arquivos de catálogo (<strong>.xlsx, .xls, .xlsm, .xlsb, .ods, .csv, .tsv, .txt, .json, .sql, .xml, .pdf</strong>) para importar produtos diretamente no estoque.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={downloadProductExcelTemplate}
+                className="text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white border border-slate-300 hover:bg-slate-50 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-600" />
+                Modelo Excel (.xlsx)
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadProductCsvTemplate}
+                className="text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white border border-slate-300 hover:bg-slate-50 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-blue-600" />
+                Modelo CSV (.csv)
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
                   setXmlText(sampleXmlExample);
                   setXmlResult(null);
+                  setFileImportPreview(null);
                   handleProcessXmlForReview(sampleXmlExample);
                 }}
-                className="text-xs font-semibold text-emerald-800 hover:text-emerald-950 bg-emerald-50 border border-emerald-300 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 shadow-2xs"
+                className="text-xs font-semibold text-emerald-800 hover:text-emerald-950 bg-emerald-50 border border-emerald-300 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 shadow-2xs cursor-pointer"
               >
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                Exemplo: Fornecedor Homologado (TermoMax)
+                Exemplo NF-e (TermoMax)
               </button>
 
               <button
@@ -1454,37 +1658,197 @@ export const ProductsAndStockView: React.FC = () => {
                 onClick={() => {
                   setXmlText(sampleXmlNewSupplier);
                   setXmlResult(null);
+                  setFileImportPreview(null);
                   handleProcessXmlForReview(sampleXmlNewSupplier);
                 }}
-                className="text-xs font-semibold text-amber-800 hover:text-amber-950 bg-amber-50 border border-amber-300 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 shadow-2xs"
+                className="text-xs font-semibold text-amber-800 hover:text-amber-950 bg-amber-50 border border-amber-300 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 shadow-2xs cursor-pointer"
               >
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                Exemplo: Fornecedor Novo (Solarium S/A)
+                Exemplo NF-e (Novo Fornecedor)
               </button>
             </div>
           </div>
 
-          {/* Upload Area */}
-          <div className="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center bg-slate-50">
-            <Upload className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-            <div className="text-xs font-semibold text-slate-700">Selecione o arquivo XML da NF-e no seu computador</div>
-            <div className="text-[11px] text-slate-400 mt-0.5">Formatos suportados: .xml (Padrão SEFAZ NF-e 4.0)</div>
+          {/* Upload Area com Drag & Drop para TODOS os formatos válidos */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragOverImport(true);
+            }}
+            onDragLeave={() => setIsDragOverImport(false)}
+            onDrop={handleFileDrop}
+            className={`border-2 border-dashed rounded-xl p-6 text-center transition-colors ${
+              isDragOverImport
+                ? 'border-indigo-500 bg-indigo-50/70'
+                : 'border-slate-300 bg-slate-50 hover:border-indigo-400'
+            }`}
+          >
+            <Upload className="w-8 h-8 text-indigo-500 mx-auto mb-2" />
+            <div className="text-xs font-semibold text-slate-800">
+              {isImportingFile
+                ? 'Lendo e analisando o arquivo selecionado...'
+                : 'Selecione ou arraste aqui qualquer arquivo de importação de produtos'}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1">
+              Formatos aceitos: <strong>.xml</strong> (NF-e 4.0 ou Catálogo), <strong>.xlsx, .xls, .xlsm, .xlsb, .ods</strong> (Excel / LibreOffice), <strong>.csv, .tsv, .txt</strong>, <strong>.json</strong>, <strong>.sql</strong> e <strong>.pdf</strong>
+            </div>
             <input
               type="file"
-              accept=".xml"
+              accept={ACCEPTED_PRODUCT_IMPORT_EXTENSIONS}
+              disabled={isImportingFile}
               onChange={handleFileUpload}
-              className="mt-3 text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-700 cursor-pointer"
+              className="mt-3 text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3.5 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-700 cursor-pointer disabled:opacity-50"
             />
           </div>
 
-          {/* Direct XML text editor */}
+          {/* Pré-visualização de Planilha / Catálogo carregado (CSV, Excel, ODS, JSON, SQL, XML catálogo, PDF) */}
+          {fileImportPreview && (
+            <div className="border border-indigo-200 bg-indigo-50/30 rounded-xl p-4 space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-indigo-100 pb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <FileSpreadsheet className="w-4 h-4 text-indigo-600" />
+                    Pré-visualização: {fileImportPreview.fileName}
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-semibold">
+                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                      {fileImportPreview.validRows.length} novo(s)
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                      {fileImportPreview.duplicateRows.length} duplicado(s)
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800">
+                      {fileImportPreview.errors.length} linha(s) ignorada(s)
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <label className="flex items-center gap-1.5 text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoCalcMarginsOnImport}
+                      onChange={(e) => handleToggleAutoCalcMargins(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600"
+                    />
+                    <span>Calcular Varejo (+55%) / Atacado (+35%) se preço vier vazio</span>
+                  </label>
+
+                  <select
+                    value={importDuplicatePolicy}
+                    onChange={(e) => setImportDuplicatePolicy(e.target.value as ProductDuplicatePolicy)}
+                    className="px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg"
+                  >
+                    <option value="skip">Duplicados: Ignorar</option>
+                    <option value="update">Duplicados: Atualizar existentes</option>
+                    <option value="allow">Duplicados: Importar como novo</option>
+                  </select>
+                </div>
+              </div>
+
+              {fileImportPreview.errors.length > 0 && (
+                <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2.5 space-y-0.5">
+                  <p className="font-semibold">Linhas com aviso (serão ignoradas):</p>
+                  {fileImportPreview.errors.slice(0, 4).map((err, idx) => (
+                    <p key={`${err.rowNumber}-${idx}`}>
+                      Linha {err.rowNumber}: {err.reason}
+                    </p>
+                  ))}
+                  {fileImportPreview.errors.length > 4 && (
+                    <p>... e mais {fileImportPreview.errors.length - 4} linha(s).</p>
+                  )}
+                </div>
+              )}
+
+              <div className="overflow-x-auto bg-white rounded-lg border border-slate-200">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                      <th className="py-2 px-3">Status</th>
+                      <th className="py-2 px-3">SKU / Código</th>
+                      <th className="py-2 px-3">Produto</th>
+                      <th className="py-2 px-3">Categoria</th>
+                      <th className="py-2 px-3 text-right">Custo</th>
+                      <th className="py-2 px-3 text-right">Varejo</th>
+                      <th className="py-2 px-3 text-center">Estoque</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {[...fileImportPreview.validRows, ...fileImportPreview.duplicateRows]
+                      .slice(0, 8)
+                      .map((row, idx) => (
+                        <tr key={`${row.rowNumber}-${idx}`} className="hover:bg-slate-50/80">
+                          <td className="py-2 px-3">
+                            {row.isDuplicate ? (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                Duplicado
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                Novo
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-slate-700">{row.product.code}</td>
+                          <td className="py-2 px-3 font-medium text-slate-900 max-w-xs truncate">
+                            {row.product.name}
+                          </td>
+                          <td className="py-2 px-3 text-slate-600">{row.product.category}</td>
+                          <td className="py-2 px-3 text-right font-mono text-slate-700">
+                            {formatBRL(row.product.costPrice)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono font-semibold text-emerald-700">
+                            {formatBRL(row.product.retailPrice)}
+                          </td>
+                          <td className="py-2 px-3 text-center font-mono">
+                            {row.product.currentStock} {row.product.unit}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+                {fileImportPreview.validRows.length + fileImportPreview.duplicateRows.length > 8 && (
+                  <div className="px-3 py-1.5 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500">
+                    Exibindo os primeiros 8 de {fileImportPreview.validRows.length + fileImportPreview.duplicateRows.length} produto(s) detectados.
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFileImportPreview(null);
+                    setImportFileMeta(null);
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmFileProductsImport}
+                  className="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  Confirmar Importação de Produtos (
+                  {importDuplicatePolicy === 'skip'
+                    ? fileImportPreview.validRows.length
+                    : fileImportPreview.validRows.length + fileImportPreview.duplicateRows.length}
+                  )
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Direct XML / CSV / JSON / SQL text editor */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Ou cole o código XML da NF-e abaixo:
+              Ou cole diretamente o conteúdo (XML de NF-e, CSV, JSON ou SQL):
             </label>
             <textarea
-              rows={8}
-              placeholder="Cole aqui o conteúdo <nfeProc> ou <NFe>..."
+              rows={7}
+              placeholder="Cole aqui o conteúdo <nfeProc>, CSV separado por ponto e vírgula (;), JSON ou INSERT INTO SQL..."
               value={xmlText}
               onChange={(e) => setXmlText(e.target.value)}
               className="w-full p-3 font-mono text-[11px] bg-slate-900 text-emerald-400 rounded-xl border border-slate-800 focus:outline-hidden"
@@ -1497,7 +1861,11 @@ export const ProductsAndStockView: React.FC = () => {
                 <div className={`p-2.5 rounded-lg border flex items-center gap-2 ${
                   xmlResult.success ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'
                 }`}>
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  {xmlResult.success ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  )}
                   <span className="font-semibold">{xmlResult.message}</span>
                 </div>
               )}
@@ -1505,11 +1873,12 @@ export const ProductsAndStockView: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => handleProcessXmlForReview()}
-              className="px-6 py-2.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition-colors flex items-center justify-center gap-2"
+              onClick={handleProcessPastedContent}
+              disabled={isImportingFile}
+              className="px-6 py-2.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <Percent className="w-4 h-4" />
-              <span>Conferir & Ajustar Preços da NF-e →</span>
+              <span>Processar Conteúdo Colado →</span>
             </button>
           </div>
         </div>
