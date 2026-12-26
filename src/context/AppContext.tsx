@@ -45,8 +45,14 @@ import {
   StockImportRecord,
   StockImportItemSnapshot,
   StockImportUndoAnalysis,
-  ImportFinancialInstallment
+  ImportFinancialInstallment,
+  WhatsAppDeskState,
+  AiAssistantConfig
 } from '../types';
+import {
+  createDefaultAiAssistantConfig,
+  createDefaultWhatsAppDeskState
+} from '../data/whatsappDeskDefaults';
 import { classifyServiceOrderPayment } from '../utils/pixBrCode';
 import {
   buildQuickInstallments,
@@ -496,6 +502,10 @@ interface AppContextType {
     ordersCompletedCount: number;
     ordersActiveCount: number;
   };
+  whatsappDeskState: WhatsAppDeskState;
+  updateWhatsAppDeskState: (updater: WhatsAppDeskState | ((prev: WhatsAppDeskState) => WhatsAppDeskState)) => void;
+  aiAssistantConfig: AiAssistantConfig;
+  updateAiAssistantConfig: (updates: Partial<AiAssistantConfig>) => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -536,7 +546,9 @@ const KEYS = {
   PAYMENT_RECEIPTS: 'gestaopro_payment_receipts_v4',
   AUTH_USERS: 'gestaopro_auth_users_v4',
   SUPPLIER_PRODUCT_MAPPINGS: 'gestaopro_supplier_product_mappings_v1',
-  STOCK_IMPORT_RECORDS: 'gestaopro_stock_import_records_v1'
+  STOCK_IMPORT_RECORDS: 'gestaopro_stock_import_records_v1',
+  WHATSAPP_DESK_STATE: 'gestaopro_whatsapp_desk_state_v1',
+  AI_ASSISTANT_CONFIG: 'gestaopro_ai_assistant_config_v1'
 };
 
 const ZERO_ABSOLUTO_MIGRATION_KEY = 'gestaopro_zero_absoluto_v2715';
@@ -829,6 +841,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [pendingReceiptPrompt, setPendingReceiptPrompt] = useState<PendingReceiptPrompt | null>(null);
   const [supplierProductMappings, setSupplierProductMappings] = useState<SupplierProductMapping[]>([]);
   const [stockImportRecords, setStockImportRecords] = useState<StockImportRecord[]>([]);
+
+  const [whatsappDeskState, setWhatsappDeskState] = useState<WhatsAppDeskState>(() => {
+    try {
+      const saved = localStorage.getItem(KEYS.WHATSAPP_DESK_STATE);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<WhatsAppDeskState>;
+        if (parsed && typeof parsed === 'object' && Array.isArray(parsed.queues) && Array.isArray(parsed.chatbotNodes)) {
+          return {
+            ...createDefaultWhatsAppDeskState(companySettings.phone || ''),
+            ...parsed,
+            conversations: Array.isArray(parsed.conversations) ? parsed.conversations : []
+          };
+        }
+      }
+    } catch {}
+    return createDefaultWhatsAppDeskState(companySettings.phone || '');
+  });
+
+  const [aiAssistantConfig, setAiAssistantConfig] = useState<AiAssistantConfig>(() => {
+    try {
+      const saved = localStorage.getItem(KEYS.AI_ASSISTANT_CONFIG);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<AiAssistantConfig>;
+        if (parsed && typeof parsed === 'object') {
+          return {
+            ...createDefaultAiAssistantConfig(),
+            ...parsed
+          };
+        }
+      }
+    } catch {}
+    return createDefaultAiAssistantConfig();
+  });
+
+  const updateWhatsAppDeskState = useCallback(
+    (updater: WhatsAppDeskState | ((prev: WhatsAppDeskState) => WhatsAppDeskState)) => {
+      setWhatsappDeskState((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        try {
+          localStorage.setItem(KEYS.WHATSAPP_DESK_STATE, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    },
+    []
+  );
+
+  const updateAiAssistantConfig = useCallback((updates: Partial<AiAssistantConfig>) => {
+    setAiAssistantConfig((prev) => {
+      const next = { ...prev, ...updates };
+      try {
+        localStorage.setItem(KEYS.AI_ASSISTANT_CONFIG, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
   const activeCashSession = useMemo(() => {
     return cashSessions.find(s => s.status === 'aberto') || null;
@@ -1148,7 +1216,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (Array.isArray(data.brands)) setProductBrands(sortAlpha(data.brands));
             if (Array.isArray(data.tags)) setProductTags(sortAlpha(data.tags));
           }
-        })
+        }),
+      erpApi.state.get<WhatsAppDeskState>('whatsapp_desk_state').then(data => {
+        if (data && typeof data === 'object' && Array.isArray(data.queues)) {
+          lastSavedMysqlStateRef.current.whatsapp_desk_state = JSON.stringify(data);
+          setWhatsappDeskState((prev) => ({
+            ...prev,
+            ...data,
+            conversations: Array.isArray(data.conversations) ? data.conversations : [],
+            chatbotNodes: Array.isArray(data.chatbotNodes) ? data.chatbotNodes : prev.chatbotNodes
+          }));
+        }
+      }),
+      erpApi.state.get<AiAssistantConfig>('ai_assistant_config').then(data => {
+        if (data && typeof data === 'object') {
+          lastSavedMysqlStateRef.current.ai_assistant_config = JSON.stringify(data);
+          setAiAssistantConfig((prev) => ({ ...prev, ...data }));
+        }
+      })
     ]);
   }, []);
 
@@ -1320,7 +1405,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ['customer_tickets', customerTickets],
       ['audit_logs', auditLogs],
       ['pagbank_transactions', pagBankTransactions],
-      ['product_taxonomies', productTaxonomiesPayload]
+      ['product_taxonomies', productTaxonomiesPayload],
+      ['whatsapp_desk_state', whatsappDeskState],
+      ['ai_assistant_config', aiAssistantConfig]
     ];
 
     const timer = window.setTimeout(() => {
@@ -1353,6 +1440,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     auditLogs,
     pagBankTransactions,
     productTaxonomiesPayload,
+    whatsappDeskState,
+    aiAssistantConfig,
     runOptionalApiMutation
   ]);
 
@@ -6221,6 +6310,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCurrentRole,
         companySettings,
         updateCompanySettings,
+        whatsappDeskState,
+        updateWhatsAppDeskState,
+        aiAssistantConfig,
+        updateAiAssistantConfig,
         sequenceSettings,
         updateSequenceSettings,
         getNextServiceOrderCode,

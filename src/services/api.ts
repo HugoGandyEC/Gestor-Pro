@@ -8,11 +8,13 @@ import type {
   DirectSale,
   Employee,
   GeneralExpense,
+  OsAiDiagnosisResult,
   PaymentReceipt,
   Product,
   ServiceOrder,
   StockMovement,
   Supplier,
+  TextImprovementTone,
   Vehicle,
   VehicleMaintenance
 } from '../types';
@@ -31,7 +33,9 @@ export type AppStateStoreKey =
   | 'customer_tickets'
   | 'audit_logs'
   | 'product_taxonomies'
-  | 'pagbank_transactions';
+  | 'pagbank_transactions'
+  | 'whatsapp_desk_state'
+  | 'ai_assistant_config';
 
 export interface ApiHealthStatus {
   status: string;
@@ -781,6 +785,154 @@ export const erpApi = {
     async set(key: AppStateStoreKey, data: unknown): Promise<void> {
       await apiClient.put(`/estado/${encodeId(key)}`, { data });
     }
+  }
+};
+
+// Cliente dedicado para endpoints de IA Gemini (/api/ai/*) — funciona com ou sem MySQL configurado
+async function requestAiEndpoint<T>(
+  path: string,
+  method: 'GET' | 'POST',
+  body?: unknown,
+  timeoutMs = 45000
+): Promise<T> {
+  const base = apiConfig.baseUrl || '/api';
+  const url = `${base}${path}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-Requested-With': 'XMLHttpRequest'
+  };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (runtimeApiToken) {
+    headers['Authorization'] = `Bearer ${runtimeApiToken}`;
+  }
+
+  try {
+    const response = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal
+    });
+    const text = await response.text();
+    let parsed: unknown = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = { message: text };
+      }
+    }
+    if (!response.ok) {
+      const msg =
+        parsed && typeof parsed === 'object' && 'message' in parsed && typeof (parsed as { message: unknown }).message === 'string'
+          ? (parsed as { message: string }).message
+          : `Erro ao consultar serviço de IA (HTTP ${response.status}).`;
+      throw new ApiError({
+        message: msg,
+        status: response.status,
+        code: `HTTP_${response.status}`,
+        endpoint: path,
+        method
+      });
+    }
+    return parsed as T;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError({
+        message: 'Tempo limite excedido ao aguardar resposta da IA Gemini.',
+        status: 408,
+        code: 'TIMEOUT',
+        endpoint: path,
+        method,
+        isTimeout: true
+      });
+    }
+    throw new ApiError({
+      message: err instanceof Error ? err.message : 'Falha de conexão com a API de IA.',
+      status: 0,
+      code: 'NETWORK_ERROR',
+      endpoint: path,
+      method,
+      isNetworkError: true
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export interface AiEngineStatus {
+  configured: boolean;
+  provider: string;
+  textModel: string;
+  audioModel: string;
+}
+
+export const aiApi = {
+  async status(): Promise<AiEngineStatus> {
+    return requestAiEndpoint<AiEngineStatus>('/ai/status', 'GET', undefined, 10000);
+  },
+  async improveText(payload: {
+    text: string;
+    tone?: TextImprovementTone;
+    companyName?: string;
+    companyInstructions?: string;
+    customerName?: string;
+  }): Promise<{ improvedText: string; notes: string }> {
+    return requestAiEndpoint('/ai/improve-text', 'POST', payload);
+  },
+  async suggestReply(payload: {
+    messages: Array<{ sender: 'cliente' | 'atendente' | 'bot' | 'sistema'; text: string; timestamp?: string }>;
+    customerName?: string;
+    queueName?: string;
+    companyName?: string;
+    assistantName?: string;
+    defaultTone?: string;
+    companyInstructions?: string;
+    serviceOrderContext?: string;
+  }): Promise<{ reply: string; shortReply: string; intentSummary: string }> {
+    return requestAiEndpoint('/ai/suggest-reply', 'POST', payload);
+  },
+  async osDiagnosis(payload: {
+    orderCode?: string;
+    clientName?: string;
+    equipment: string;
+    brandModel?: string;
+    reportedIssue: string;
+    technicalNotes?: string;
+    companyName?: string;
+    companyInstructions?: string;
+  }): Promise<OsAiDiagnosisResult> {
+    return requestAiEndpoint('/ai/os-diagnosis', 'POST', payload, 60000);
+  },
+  async transcribeAudio(payload: {
+    audioBase64: string;
+    mimeType: string;
+    customerName?: string;
+    companyName?: string;
+    companyInstructions?: string;
+    generateReply?: boolean;
+  }): Promise<{ transcript: string; summary: string; suggestedReply: string }> {
+    return requestAiEndpoint('/ai/transcribe-audio', 'POST', payload, 60000);
+  },
+  async routeIntent(payload: {
+    message: string;
+    queues: Array<{ id: string; name: string; department: string; keywords: string[]; description?: string }>;
+    companyName?: string;
+    companyInstructions?: string;
+  }): Promise<{
+    queueId: string;
+    queueName: string;
+    confidence: number;
+    reason: string;
+    suggestedReply: string;
+  }> {
+    return requestAiEndpoint('/ai/route-intent', 'POST', payload);
   }
 };
 

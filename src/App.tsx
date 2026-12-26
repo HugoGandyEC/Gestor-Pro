@@ -17,6 +17,7 @@ import {
   PdvView,
   ServiceOrdersView,
   SalesView,
+  WhatsAppDeskView,
   CustomerPortalView,
   FinancialView,
   AnalyticsChartsView,
@@ -185,6 +186,8 @@ const MainLayout: React.FC = () => {
             externalStatusFilter={ordersStatusFilterTrigger}
           />
         );
+      case 'whatsappDesk':
+        return <WhatsAppDeskView />;
       case 'customerPortal':
         return <CustomerPortalView />;
       case 'cadastros':

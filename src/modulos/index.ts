@@ -25,6 +25,7 @@ export { GoogleCalendarView } from './agenda/GoogleCalendarView';
 export { PdvView } from './pdv/PdvView';
 export { ServiceOrdersView } from './ordens-servico/ServiceOrdersView';
 export { SalesView } from './vendas/SalesView';
+export { WhatsAppDeskView } from './whatsapp-atendimento/WhatsAppDeskView';
 export { CustomerPortalView } from './portal-cliente/CustomerPortalView';
 
 // === MÓDULOS FINANCEIROS ===

@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { useApp, formatBRL } from '../../context/AppContext';
 import { UsersManagementPanel } from '../../components/UsersManagementPanel';
+import { AiSettingsTab } from './AiSettingsTab';
 import { CardBrand, CardMachineRate, CompanySettings, UserRole, SequenceSettings, WarrantyPolicy, SelectiveBackupImportOptions } from '../../types';
 import { 
   defaultWhatsAppTemplates, 
@@ -70,6 +71,7 @@ type SettingsTab =
   | 'cardRates' 
   | 'fiscal' 
   | 'whatsapp'
+  | 'ai'
   | 'users'
   | 'permissions' 
   | 'backup';
@@ -640,6 +642,7 @@ export const SystemSettingsView: React.FC = () => {
     { id: 'sequences', label: 'Numerações & Séries', icon: ListOrdered },
     { id: 'warranty', label: 'Garantias & Serviços Atrelados', icon: ShieldCheck },
     { id: 'whatsapp', label: 'Integração WhatsApp', icon: MessageSquare },
+    { id: 'ai', label: 'Inteligência Artificial', icon: Sparkles },
     { id: 'themes', label: 'Temas & Identidade Visual', icon: Palette },
     { id: 'cardRates', label: 'Taxas de Maquininha por Bandeira', icon: CreditCard },
     { id: 'fiscal', label: 'Ambiente Fiscal & NF-e', icon: FileText },
@@ -2093,6 +2096,9 @@ export const SystemSettingsView: React.FC = () => {
           </form>
         </div>
       )}
+
+      {/* TAB: INTELIGÊNCIA ARTIFICIAL (GEMINI SERVER-SIDE) */}
+      {activeTab === 'ai' && <AiSettingsTab />}
 
       {/* TAB: GESTÃO DE DADOS, LIMPEZA & BACKUP */}
       {activeTab === 'backup' && (

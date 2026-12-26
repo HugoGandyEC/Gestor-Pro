@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { closeMysqlPool, ensureMysqlSchema, isMysqlConfigured, pingMysql } from './server/db.ts';
-import { createMysqlApiRouter } from './server/routes.ts';
+import { createMysqlApiRouter, requireApiAuth } from './server/routes.ts';
+import { createAiRouter, createWhatsAppWebhookRouter } from './server/aiRoutes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,7 +32,7 @@ async function startServer() {
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=()');
+    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(self)');
     next();
   });
 
@@ -51,6 +52,10 @@ async function startServer() {
       timestamp: new Date().toISOString()
     });
   });
+
+  // Rotas de Inteligência Artificial (Gemini Server-Side) e Webhook WhatsApp (funcionam com ou sem MySQL)
+  app.use('/api/ai', createAiRouter(requireApiAuth));
+  app.use('/api/whatsapp', createWhatsAppWebhookRouter());
 
   // API REST oficial persistida no MySQL local
   app.use('/api', createMysqlApiRouter());

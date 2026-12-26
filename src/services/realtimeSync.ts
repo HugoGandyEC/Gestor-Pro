@@ -46,6 +46,7 @@ export const MODULE_RESOURCES_MAP: Record<ModuloId, ApiResourceKey[]> = {
   cardOperators: ['serviceOrders', 'directSales', 'pdvMovements'],
   suppliers: ['products'],
   agenda: ['serviceOrders', 'clients', 'employees'],
+  whatsappDesk: ['serviceOrders', 'clients', 'employees'],
   customerPortal: ['serviceOrders', 'directSales', 'clients', 'pdvReceipts'],
   googleDrive: [],
   configuracoes: [],

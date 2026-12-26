@@ -20,6 +20,7 @@ export type ModuloId =
   | 'pdv'
   | 'orders'
   | 'sales'
+  | 'whatsappDesk'
   | 'customerPortal'
   | 'financial'
   | 'charts'
@@ -51,6 +52,7 @@ export const MODULOS_ATIVOS: Record<ModuloId, boolean> = {
   pdv: true,             // PDV / Frente de Caixa
   orders: true,          // Ordens de Serviço (O.S.)
   sales: true,           // Vendas Diretas
+  whatsappDesk: true,    // Atendimento WhatsApp + IA
   customerPortal: true,  // Portal do Cliente
 
   // === FINANCEIRO ===
@@ -121,6 +123,13 @@ export const MODULOS_CATALOGO: ModuloDefinicao[] = [
     categoria: 'OPERAÇÕES',
     pasta: 'src/modulos/vendas',
     descricao: 'Lançamento de vendas de produtos e serviços com envio direto para finalização no PDV.'
+  },
+  {
+    id: 'whatsappDesk',
+    nome: 'Atendimento WhatsApp',
+    categoria: 'OPERAÇÕES',
+    pasta: 'src/modulos/whatsapp-atendimento',
+    descricao: 'Central multiatendimento no mesmo WhatsApp com filas, roteamento, chatbot visual, melhoria de texto e transcrição de áudios com IA.'
   },
   {
     id: 'customerPortal',

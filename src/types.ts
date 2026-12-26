@@ -1066,4 +1066,139 @@ export interface PendingReceiptPrompt {
   receiptTitle: 'Recibo de Entrada' | 'Recibo de Pagamento Parcial' | 'Recibo de Quitação';
 }
 
+// ============================================================================
+// ATENDIMENTO WHATSAPP MULTI-ATENDENTE, FILAS, CHATBOT VISUAL & IA GEMINI
+// ============================================================================
+
+export type TextImprovementTone =
+  | 'profissional'
+  | 'amigavel'
+  | 'objetivo'
+  | 'tecnico'
+  | 'cobranca_educada';
+
+export type QueueDistributionRule = 'round_robin' | 'menor_carga' | 'manual';
+
+export interface WhatsAppQueue {
+  id: string;
+  name: string;
+  department: string;
+  description: string;
+  color: string;
+  assignedEmployeeIds: string[];
+  distributionRule: QueueDistributionRule;
+  keywords: string[];
+  greetingMessage: string;
+  awayMessage: string;
+  businessHoursStart: string; // Ex: '08:00'
+  businessHoursEnd: string;   // Ex: '18:00'
+  active: boolean;
+}
+
+export type WhatsAppMessageSender = 'cliente' | 'atendente' | 'bot' | 'sistema';
+export type WhatsAppMessageType = 'text' | 'audio';
+
+export interface WhatsAppMessage {
+  id: string;
+  sender: WhatsAppMessageSender;
+  senderName?: string;
+  type: WhatsAppMessageType;
+  text: string;
+  timestamp: string;
+  audioDataUrl?: string;
+  audioMimeType?: string;
+  audioDurationSec?: number;
+  audioTranscript?: string;
+  audioSummary?: string;
+  aiEnhanced?: boolean;
+}
+
+export type WhatsAppConversationStatus = 'aguardando' | 'em_atendimento' | 'resolvido';
+
+export interface WhatsAppConversation {
+  id: string;
+  customerName: string;
+  customerPhone: string;
+  clientId?: string;
+  serviceOrderId?: string;
+  serviceOrderCode?: string;
+  queueId: string;
+  assignedEmployeeId?: string;
+  assignedEmployeeName?: string;
+  status: WhatsAppConversationStatus;
+  priority: 'baixa' | 'normal' | 'alta' | 'urgente';
+  unreadCount: number;
+  lastMessageAt: string;
+  createdAt: string;
+  tags: string[];
+  aiIntentSummary?: string;
+  messages: WhatsAppMessage[];
+}
+
+export type ChatbotNodeKind =
+  | 'saudacao'
+  | 'menu'
+  | 'roteamento_fila'
+  | 'ia_resposta'
+  | 'consulta_os'
+  | 'transferencia_humano'
+  | 'fora_horario';
+
+export interface ChatbotFlowOption {
+  id: string;
+  key: string; // Ex: '1', '2', '3'
+  label: string;
+  nextNodeId?: string;
+  targetQueueId?: string;
+}
+
+export interface ChatbotFlowNode {
+  id: string;
+  title: string;
+  kind: ChatbotNodeKind;
+  message: string;
+  active: boolean;
+  isStart?: boolean;
+  targetQueueId?: string;
+  nextNodeId?: string;
+  aiPromptHint?: string;
+  options: ChatbotFlowOption[];
+}
+
+export interface WhatsAppDeskState {
+  whatsappMainNumber: string;
+  autoChatbotEnabled: boolean;
+  autoAiRoutingEnabled: boolean;
+  autoAudioTranscriptionEnabled: boolean;
+  queues: WhatsAppQueue[];
+  conversations: WhatsAppConversation[];
+  chatbotNodes: ChatbotFlowNode[];
+}
+
+export interface AiAssistantConfig {
+  enabled: boolean;
+  assistantName: string;
+  defaultTone: TextImprovementTone;
+  enableTextImprovement: boolean;
+  enableAutoReplySuggestions: boolean;
+  enableAudioTranscription: boolean;
+  enableSmartRouting: boolean;
+  enableOsDiagnosis: boolean;
+  companyKnowledgeBase: string;
+  osDiagnosisGuidelines: string;
+  signatureSuffix: string;
+}
+
+export interface OsAiDiagnosisResult {
+  summary: string;
+  severity: 'baixa' | 'media' | 'alta' | 'critica';
+  probableCauses: string[];
+  diagnosticChecklist: string[];
+  recommendedParts: string[];
+  estimatedMinutes: number;
+  safetyWarnings: string[];
+  customerWhatsAppMessage: string;
+}
+
+
 

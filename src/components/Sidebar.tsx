@@ -27,7 +27,8 @@ import {
   LogOut,
   Calendar,
   Store,
-  BarChart3
+  BarChart3,
+  MessageSquare
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SYSTEM_VERSION } from '../constants/version';
@@ -80,6 +81,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     checklistTemplates,
     currentUser,
     appointments,
+    whatsappDeskState,
     logout,
     openLogoutModal
   } = useApp();
@@ -126,6 +128,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     serviceOrders.filter(o => o.paymentStatus !== 'pago' && o.status !== 'cancelada').length +
     directSales.filter(s => s.paymentStatus !== 'pago' && s.status !== 'cancelada').length;
   const totalRegistrationsCount = clients.length + suppliers.length + products.length + employees.length + vehicles.length + serviceCatalog.length + checklistTemplates.length;
+  const openWhatsAppCount = whatsappDeskState.conversations.filter(c => c.status !== 'resolvido').length;
 
   // Simplified and Clean Categorized Navigation Structure
   const navigationCategories: {
@@ -180,6 +183,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: ShoppingBag,
           badge: null,
           roles: ['admin', 'colaborador']
+        },
+        {
+          id: 'whatsappDesk' as ActiveTab,
+          label: 'Atendimento WhatsApp',
+          icon: MessageSquare,
+          badge: openWhatsAppCount > 0 ? `${openWhatsAppCount}` : 'IA',
+          highlight: true,
+          roles: ['admin', 'colaborador', 'tecnico', 'vendedor']
         },
         {
           id: 'customerPortal' as ActiveTab,

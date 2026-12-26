@@ -68,7 +68,7 @@ function requireMysqlReady(_req: Request, res: Response, next: NextFunction): vo
     });
 }
 
-function requireApiAuth(req: Request, res: Response, next: NextFunction): void {
+export function requireApiAuth(req: Request, res: Response, next: NextFunction): void {
   const configuredToken = (process.env.API_TOKEN || '').trim();
   const bearer = extractBearerToken(req);
 
@@ -142,7 +142,9 @@ const ALLOWED_STATE_KEYS = new Set<string>([
   'customer_tickets',
   'audit_logs',
   'product_taxonomies',
-  'pagbank_transactions'
+  'pagbank_transactions',
+  'whatsapp_desk_state',
+  'ai_assistant_config'
 ]);
 
 export function createMysqlApiRouter(): Router {
