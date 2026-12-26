@@ -30,30 +30,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onOpenPasswordRecovery }) 
   const companyDisplayName =
     companySettings.tradeName || companySettings.companyName || SYSTEM_NAME;
 
-  const formattedStreet = [companySettings.street, companySettings.number]
-    .filter(Boolean)
-    .join(', ');
-  const formattedDistrictCity = [
-    companySettings.neighborhood,
-    companySettings.city
-      ? `${companySettings.city}${companySettings.state ? `/${companySettings.state}` : ''}`
-      : ''
-  ]
-    .filter(Boolean)
-    .join(' - ');
-  const formattedAddress = [
-    formattedStreet,
-    formattedDistrictCity,
-    companySettings.cep ? `CEP ${companySettings.cep}` : ''
-  ]
-    .filter(Boolean)
-    .join(' · ');
-
-  const companyMetaParts = [
-    formattedAddress,
-    companySettings.phone || ''
-  ].filter(Boolean);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
@@ -124,18 +100,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onOpenPasswordRecovery }) 
                 Ordens de Serviço, Frente de Caixa (PDV), Vendas, Estoque e Financeiro integrados para sua equipe operar do balcão ao campo com energia e precisão.
               </p>
             </div>
-
-            {/* Metadados da Empresa em Texto Limpo */}
-            {companyMetaParts.length > 0 && (
-              <div className="pt-3 border-t border-orange-200/80 w-full max-w-lg text-sm text-[#78716C] flex flex-wrap items-center justify-center lg:justify-start gap-x-3 gap-y-1">
-                {companyMetaParts.map((part, index) => (
-                  <React.Fragment key={part}>
-                    {index > 0 && <span aria-hidden="true" className="text-orange-400">·</span>}
-                    <span>{part}</span>
-                  </React.Fragment>
-                ))}
-              </div>
-            )}
           </div>
 
           {/* Lado Direito: Cartão Luminoso de Login com Assinatura Amarelo + Laranja */}
