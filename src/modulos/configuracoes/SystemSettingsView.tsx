@@ -39,12 +39,13 @@ import {
   Server,
   Copy,
   UserCog,
-  UserCheck
+  UserCheck,
+  QrCode
 } from 'lucide-react';
 import { useApp, formatBRL } from '../../context/AppContext';
 import { UsersManagementPanel } from '../../components/UsersManagementPanel';
 import { AiSettingsTab } from './AiSettingsTab';
-import { CardBrand, CardMachineRate, CompanySettings, PaymentMethod, UserRole, SequenceSettings, WarrantyPolicy, SelectiveBackupImportOptions } from '../../types';
+import { CardBrand, CardMachineRate, CompanySettings, PaymentMethod, PixKeyType, UserRole, SequenceSettings, WarrantyPolicy, SelectiveBackupImportOptions } from '../../types';
 import { 
   defaultWhatsAppTemplates, 
   renderWhatsAppTemplate, 
@@ -1089,6 +1090,100 @@ export const SystemSettingsView: React.FC = () => {
                   <option value="boleto">Boleto Bancário</option>
                   <option value="faturado_30d">Faturado 30d</option>
                 </select>
+              </div>
+            </div>
+          </div>
+
+          {/* CONFIGURAÇÃO DE CHAVE PIX DA EMPRESA (BR CODE EM OS, VENDAS E PDV) */}
+          <div className="p-4 sm:p-5 rounded-xl border border-emerald-200/80 bg-emerald-50/40 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <QrCode className="w-4 h-4 text-emerald-700 shrink-0" />
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900">
+                    Recebimento via PIX · Chave PIX & QR Code BR Code
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    Define a chave usada no QR Code das Ordens de Serviço e no PDV. Se ficar em branco, o sistema utiliza automaticamente o <strong>CNPJ da empresa</strong> cadastrado acima.
+                  </p>
+                </div>
+              </div>
+              {formData.pixKey && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFormData({
+                      ...formData,
+                      pixKey: '',
+                      pixKeyType: 'cnpj',
+                    })
+                  }
+                  className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 hover:underline self-start sm:self-center cursor-pointer"
+                >
+                  Usar CNPJ da empresa
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Tipo de Chave PIX
+                </label>
+                <select
+                  value={formData.pixKeyType || 'cnpj'}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      pixKeyType: e.target.value as PixKeyType,
+                    })
+                  }
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                >
+                  <option value="cnpj">CNPJ</option>
+                  <option value="cpf">CPF</option>
+                  <option value="telefone">Celular / Telefone</option>
+                  <option value="email">E-mail</option>
+                  <option value="aleatoria">Chave Aleatória (EVP)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Chave PIX (opcional — padrão: CNPJ)
+                </label>
+                <input
+                  type="text"
+                  value={formData.pixKey || ''}
+                  onChange={(e) => setFormData({ ...formData, pixKey: e.target.value })}
+                  placeholder={
+                    formData.pixKeyType === 'email'
+                      ? 'financeiro@empresa.com.br'
+                      : formData.pixKeyType === 'telefone'
+                      ? '(61) 99999-0000'
+                      : formData.pixKeyType === 'cpf'
+                      ? '000.000.000-00'
+                      : formData.pixKeyType === 'aleatoria'
+                      ? 'Cole a chave aleatória do banco'
+                      : formData.cnpj || '00.000.000/0001-00'
+                  }
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Nome do Favorecido no PIX (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={formData.pixBeneficiaryName || ''}
+                  onChange={(e) =>
+                    setFormData({ ...formData, pixBeneficiaryName: e.target.value })
+                  }
+                  placeholder={formData.tradeName || formData.companyName || 'Nome do titular'}
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                />
               </div>
             </div>
           </div>

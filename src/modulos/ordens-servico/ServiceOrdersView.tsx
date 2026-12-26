@@ -77,6 +77,11 @@ import {
   generatePixQrDataUrl,
   resolveServiceOrderWarrantyTerm
 } from '../../utils/pixBrCode';
+import {
+  DEFAULT_APP_DOCUMENT_TITLE,
+  getServiceOrderDocumentName,
+  printWithDocumentTitle
+} from '../../utils/documentExportHelpers';
 
 interface ServiceOrdersViewProps {
   isNewModalOpen: boolean;
@@ -225,12 +230,12 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   React.useEffect(() => {
     if (selectedOSForDetail) {
       const prevTitle = document.title;
-      document.title = `OS-${selectedOSForDetail.code}`;
+      document.title = getServiceOrderDocumentName(selectedOSForDetail, printIncludeWarranty);
       return () => {
-        document.title = prevTitle || 'MP PISCINA - ERP';
+        document.title = prevTitle || DEFAULT_APP_DOCUMENT_TITLE;
       };
     }
-  }, [selectedOSForDetail]);
+  }, [selectedOSForDetail, printIncludeWarranty]);
 
   // Touch Signature Modal State
   const [signOrder, setSignOrder] = useState<ServiceOrder | null>(null);
@@ -1042,25 +1047,10 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   };
 
   const executePrintOS = (os: ServiceOrder, includeWarranty: boolean) => {
-    const prevTitle = document.title;
-    const printDocTitle = `OS-${os.code}`;
-    document.title = printDocTitle;
+    const printDocTitle = getServiceOrderDocumentName(os, includeWarranty);
     setPrintIncludeWarranty(includeWarranty);
     setSelectedOSForDetail(os);
-
-    const onAfterPrint = () => {
-      window.removeEventListener('afterprint', onAfterPrint);
-      setTimeout(() => {
-        if (!selectedOSForDetail) {
-          document.title = prevTitle || 'FIRE GESTÃO';
-        }
-      }, 3000);
-    };
-    window.addEventListener('afterprint', onAfterPrint);
-
-    setTimeout(() => {
-      window.print();
-    }, 380);
+    printWithDocumentTitle(printDocTitle, 380);
   };
 
   const handlePrintOS = (os: ServiceOrder) => {
@@ -1253,11 +1243,13 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   </div>`
       : '';
 
+    const osFileBaseName = getServiceOrderDocumentName(os, shouldRenderWarrantyPage);
+
     const htmlContent = `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <title>OS-${escapeHtml(os.code)}</title>
+  <title>${escapeHtml(osFileBaseName)}</title>
   <style>
     @page { size: A4 portrait; margin: 6mm; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; padding: 15px; color: #1f2937; margin: 0; background: #fff; font-size: 10.5px; line-height: 1.25; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -1410,9 +1402,9 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     </div>
 
     <div class="card" style="margin-bottom: 0; border: 2px solid #0f172a; text-align: center; display: flex; flex-direction: column;">
-      <div style="background: #0f172a; color: #fff; padding: 5px 8px; font-size: 9.5px; font-weight: 900; text-transform: uppercase; display: flex; justify-content: space-between;">
-        <span>Pague via PIX (Chave CNPJ)</span>
-        <span style="font-family: monospace; color: #6ee7b7;">BR Code</span>
+      <div style="background: #0f172a; color: #fff; padding: 5px 8px; font-size: 9.5px; font-weight: 900; text-transform: uppercase; display: flex; justify-content: space-between; align-items: center;">
+        <span>Pague via PIX</span>
+        <span style="font-family: monospace; color: #6ee7b7;">${escapeHtml(pixInfo.pixKeyShortLabel)}</span>
       </div>
       <div class="card-body" style="display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; padding: 10px;">
         ${
@@ -1420,17 +1412,22 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
             ? `<div style="background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 6px; padding: 12px; width: 100%;">
                 <div style="font-size: 11px; font-weight: 900; color: #065f46; text-transform: uppercase;">OS 100% Quitada</div>
                 <div style="font-size: 16px; font-weight: 900; font-family: monospace; color: #047857; margin-top: 2px;">Saldo: ${formatBRL(0)}</div>
-                <div style="font-size: 9px; color: #065f46; margin-top: 4px;">Chave CNPJ: ${escapeHtml(pixInfo.pixKeyDisplay)}</div>
+                <div style="font-size: 9px; color: #065f46; margin-top: 4px;">Chave PIX (${escapeHtml(pixInfo.pixKeyTypeLabel)}): ${escapeHtml(pixInfo.pixKeyDisplay)}</div>
+              </div>`
+            : !pixInfo.hasValidPixKey
+            ? `<div style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; padding: 12px; width: 100%;">
+                <div style="font-size: 10.5px; font-weight: 900; color: #92400e; text-transform: uppercase;">Chave PIX não configurada</div>
+                <div style="font-size: 9px; color: #78350f; margin-top: 4px;">Cadastre o CNPJ ou uma Chave PIX em Configurações para gerar o QR Code automaticamente.</div>
               </div>`
             : `${pixQrPng ? `<div style="border: 2px solid #0f172a; padding: 4px; border-radius: 6px; width: 118px; height: 118px; margin: 0 auto 6px auto; background: #fff;"><img src="${pixQrPng}" alt="QR Code PIX" style="width: 100%; height: 100%; object-fit: contain;" /></div>` : ''}
-               <div style="font-weight: 900; font-size: 10.5px; color: #0f172a; text-transform: uppercase;">Pague via PIX (Chave CNPJ)</div>
+               <div style="font-weight: 700; font-size: 10px; color: #334155;">Escaneie o QR Code no app do seu banco</div>
                ${
                  hasDefinedValue
                    ? `<div style="margin: 4px 0; padding: 3px 10px; background: #ecfdf5; border: 1px solid #6ee7b7; border-radius: 4px; font-weight: 900; font-size: 12px; font-family: monospace; color: #065f46;">Saldo a Pagar: ${formatBRL(totalDue)}</div>`
                    : `<div style="margin: 4px 0; padding: 3px 8px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 4px; font-weight: bold; font-size: 9px; color: #92400e;">QR Code Estático · Valor em aberto (digite no app do banco)</div>`
                }
-               <div style="font-weight: bold; font-size: 9.5px; color: #1e293b;">Chave CNPJ: <span style="font-family: monospace;">${escapeHtml(pixInfo.pixKeyDisplay)}</span></div>
-               <div style="font-size: 8.5px; color: #64748b;">Favorecido: ${escapeHtml(companyDisplayName)}</div>`
+               <div style="font-weight: bold; font-size: 9.5px; color: #1e293b;">Chave PIX (${escapeHtml(pixInfo.pixKeyTypeLabel)}): <span style="font-family: monospace;">${escapeHtml(pixInfo.pixKeyDisplay)}</span></div>
+               <div style="font-size: 8.5px; color: #64748b;">Favorecido: ${escapeHtml(pixInfo.beneficiaryDisplayName)}</div>`
         }
       </div>
     </div>
@@ -1457,7 +1454,7 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `OS-${os.code}.html`;
+    link.download = `${osFileBaseName}.html`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -5372,7 +5369,11 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                     <div className="flex flex-col sm:flex-row items-center gap-4 bg-white p-4 rounded-xl border border-[#d8d8d8]">
                       {/* Real BR Code PIX QR */}
                       <div className="w-36 h-36 bg-white p-2 border-2 border-[#53383e] rounded-xl flex flex-col items-center justify-center shrink-0 shadow-2xs">
-                        {pdvPixQrUrl ? (
+                        {!pdvPixData.hasValidPixKey ? (
+                          <div className="text-[10px] text-amber-700 text-center font-semibold px-1">
+                            Chave PIX não configurada
+                          </div>
+                        ) : pdvPixQrUrl ? (
                           <img
                             src={pdvPixQrUrl}
                             alt="QR Code PIX BR Code"
@@ -5382,14 +5383,14 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                           <div className="text-[10px] text-slate-400">Gerando QR...</div>
                         )}
                         <span className="text-[8.5px] font-black text-[#53383e] mt-0.5 uppercase">
-                          Chave CNPJ
+                          {pdvPixData.pixKeyShortLabel}
                         </span>
                       </div>
 
                       <div className="flex-1 space-y-2 w-full">
                         <div className="flex items-center justify-between flex-wrap gap-2">
                           <span className="text-xs font-bold text-[#363739]">
-                            Pague via PIX (Chave CNPJ: {pdvPixData.pixKeyDisplay})
+                            Pague via PIX · {pdvPixData.pixKeyShortLabel}: {pdvPixData.pixKeyDisplay}
                           </span>
                           <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-mono">
                             {pixTargetAmount && pixTargetAmount > 0
@@ -5398,28 +5399,32 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                           </span>
                         </div>
                         <p className="text-[11px] text-[#707174]">
-                          QR Code gerado automaticamente no padrão BR Code com o CNPJ da empresa e o saldo selecionado para cobrança.
+                          {pdvPixData.hasValidPixKey
+                            ? `QR Code BR Code gerado com a chave PIX (${pdvPixData.pixKeyTypeLabel}) da empresa e o saldo selecionado para cobrança.`
+                            : 'Cadastre o CNPJ ou a Chave PIX da empresa em Configurações para gerar o QR Code automaticamente.'}
                         </p>
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            readOnly
-                            value={pdvPixData.payload}
-                            className="flex-1 p-2 bg-[#f4f5f6] border border-[#d8d8d8] rounded-lg font-mono text-[11px] text-[#363739]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(pdvPixData.payload);
-                              setCopiedPix(true);
-                              setTimeout(() => setCopiedPix(false), 2500);
-                            }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#53383e] hover:bg-[#432c32] rounded-lg cursor-pointer"
-                          >
-                            {copiedPix ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                            <span>{copiedPix ? 'Copiado!' : 'Copiar'}</span>
-                          </button>
-                        </div>
+                        {pdvPixData.hasValidPixKey && (
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              readOnly
+                              value={pdvPixData.payload}
+                              className="flex-1 p-2 bg-[#f4f5f6] border border-[#d8d8d8] rounded-lg font-mono text-[11px] text-[#363739]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(pdvPixData.payload);
+                                setCopiedPix(true);
+                                setTimeout(() => setCopiedPix(false), 2500);
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#53383e] hover:bg-[#432c32] rounded-lg cursor-pointer"
+                            >
+                              {copiedPix ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                              <span>{copiedPix ? 'Copiado!' : 'Copiar'}</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );

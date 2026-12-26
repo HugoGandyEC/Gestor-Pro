@@ -48,6 +48,15 @@ import { LiveSearchInput, LiveSearchOption } from '../../components/LiveSearchIn
 import { ProductPhotoThumb } from '../../components/ProductPhotoThumb';
 import { useRowHoverTooltip } from '../../components/RowHoverTooltip';
 import { downloadReceiptPdf, RECEIPT_KIND_LABELS } from '../../utils/receiptPdfGenerator';
+import {
+  buildCompanyCnpjPixBrCode,
+  generatePixQrDataUrl
+} from '../../utils/pixBrCode';
+import {
+  buildDocumentFileName,
+  DEFAULT_APP_DOCUMENT_TITLE,
+  printWithDocumentTitle
+} from '../../utils/documentExportHelpers';
 
 type PdvSubTab = 'fila' | 'balcao' | 'vendas' | 'movimentacoes' | 'recibos' | 'fechamentos';
 type QueueFilter = 'todos' | 'enviados' | 'os' | 'vendas';
@@ -173,6 +182,7 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
   const [nsuCode, setNsuCode] = useState('');
   const [splits, setSplits] = useState<PaymentSplit[]>([]);
   const [copiedPix, setCopiedPix] = useState(false);
+  const [checkoutPixQrUrl, setCheckoutPixQrUrl] = useState('');
 
   // Receipt Modal fallback for non-payment cash moves (suprimento / sangria)
   const [receiptMovement, setReceiptMovement] = useState<CashRegisterMovement | null>(null);
@@ -664,6 +674,29 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
     return checkoutTarget.total;
   }, [checkoutTarget, payMode, partialAmountInput, selectedSplitId]);
 
+  useEffect(() => {
+    if (!checkoutTarget || payMethod !== 'pix') {
+      setCheckoutPixQrUrl('');
+      return;
+    }
+    const pixData = buildCompanyCnpjPixBrCode({
+      company: companySettings,
+      amount: effectiveCheckoutAmount > 0 ? effectiveCheckoutAmount : null,
+      txidSource: checkoutTarget.code
+    });
+    if (!pixData.hasValidPixKey || !pixData.payload) {
+      setCheckoutPixQrUrl('');
+      return;
+    }
+    let active = true;
+    generatePixQrDataUrl(pixData.payload, 220).then(url => {
+      if (active) setCheckoutPixQrUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [checkoutTarget, payMethod, effectiveCheckoutAmount, companySettings]);
+
   // Confirm settlement in Caixa (auto-generates and pops PaymentReceiptModal)
   const handleConfirmSettlement = () => {
     if (!checkoutTarget) return;
@@ -919,13 +952,26 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
     }
   };
 
+  useEffect(() => {
+    if (!receiptMovement) return;
+    const prevTitle = document.title;
+    document.title = buildDocumentFileName(
+      'Comprovante-PDV',
+      receiptMovement.sourceCode || receiptMovement.id
+    );
+    return () => {
+      document.title = prevTitle || DEFAULT_APP_DOCUMENT_TITLE;
+    };
+  }, [receiptMovement]);
+
   // Download HTML Thermal Receipt
   const handleDownloadReceipt = (mov: CashRegisterMovement) => {
+    const fileBaseName = buildDocumentFileName('Comprovante-PDV', mov.sourceCode || mov.id);
     const html = `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <title>Comprovante_Caixa_${mov.sourceCode || mov.id}</title>
+  <title>${fileBaseName}</title>
   <style>
     body { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; width: 320px; margin: 20px auto; color: #111; font-size: 12px; }
     .center { text-align: center; }
@@ -968,7 +1014,7 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `Comprovante_PDV_${mov.sourceCode || mov.id}.html`;
+    link.download = `${fileBaseName}.html`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -2884,31 +2930,57 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
                   </div>
 
                   {/* Method Specific Panels */}
-                  {payMethod === 'pix' && (
-                    <div className="p-4 bg-[#f4f5f6] rounded-xl border border-[#d8d8d8] flex flex-col sm:flex-row items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <QrCode className="w-9 h-9 text-[#53383e] shrink-0" />
-                        <div>
-                          <div className="font-bold text-[#363739]">Chave PIX da Empresa</div>
-                          <div className="font-mono text-xs text-[#53383e] font-bold">
-                            {companySettings.cnpj || companySettings.phone || companySettings.email}
+                  {payMethod === 'pix' && checkoutTarget && (() => {
+                    const pixData = buildCompanyCnpjPixBrCode({
+                      company: companySettings,
+                      amount: effectiveCheckoutAmount > 0 ? effectiveCheckoutAmount : null,
+                      txidSource: checkoutTarget.code
+                    });
+                    return (
+                      <div className="p-4 bg-[#f4f5f6] rounded-xl border border-[#d8d8d8] flex flex-col sm:flex-row items-center justify-between gap-4">
+                        <div className="w-28 h-28 bg-white p-1.5 border-2 border-[#53383e] rounded-xl flex flex-col items-center justify-center shrink-0">
+                          {!pixData.hasValidPixKey ? (
+                            <QrCode className="w-9 h-9 text-amber-600" />
+                          ) : checkoutPixQrUrl ? (
+                            <img
+                              src={checkoutPixQrUrl}
+                              alt="QR Code PIX BR Code"
+                              className="w-24 h-24 object-contain"
+                            />
+                          ) : (
+                            <QrCode className="w-9 h-9 text-[#53383e]" />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-1.5 text-center sm:text-left">
+                          <div className="font-bold text-[#363739]">
+                            Pague via PIX · {pixData.pixKeyShortLabel}
+                          </div>
+                          <div className="font-mono text-xs text-[#53383e] font-bold break-all">
+                            {pixData.pixKeyDisplay}
+                          </div>
+                          <div className="text-[11px] text-[#707174]">
+                            {pixData.hasValidPixKey
+                              ? `Favorecido: ${pixData.beneficiaryDisplayName} · Valor no QR: ${formatBRL(effectiveCheckoutAmount)}`
+                              : 'Cadastre o CNPJ ou a Chave PIX da empresa em Configurações para gerar o QR Code.'}
                           </div>
                         </div>
+                        {pixData.hasValidPixKey && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(pixData.payload);
+                              setCopiedPix(true);
+                              setTimeout(() => setCopiedPix(false), 2000);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#d8d8d8] rounded-lg font-semibold cursor-pointer shrink-0"
+                          >
+                            {copiedPix ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                            <span>{copiedPix ? 'Copiado!' : 'Copiar PIX'}</span>
+                          </button>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(companySettings.cnpj || companySettings.phone || companySettings.email || '');
-                          setCopiedPix(true);
-                          setTimeout(() => setCopiedPix(false), 2000);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#d8d8d8] rounded-lg font-semibold cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>{copiedPix ? 'Copiada!' : 'Copiar Chave'}</span>
-                      </button>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {payMethod === 'dinheiro' && (
                     <div className="p-4 bg-[#f4f5f6] rounded-xl border border-[#d8d8d8] space-y-3">
@@ -3333,7 +3405,15 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() =>
+                    printWithDocumentTitle(
+                      buildDocumentFileName(
+                        'Comprovante-PDV',
+                        receiptMovement.sourceCode || receiptMovement.id
+                      ),
+                      80
+                    )
+                  }
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#363739] bg-[#f4f5f6] hover:bg-[#e5e6e8] border border-[#d8d8d8] rounded-lg cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />

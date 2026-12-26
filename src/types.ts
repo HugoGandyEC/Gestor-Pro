@@ -887,6 +887,8 @@ export interface WarrantyPolicy {
   createdAt: string;
 }
 
+export type PixKeyType = 'cnpj' | 'cpf' | 'telefone' | 'email' | 'aleatoria';
+
 export interface CompanySettings {
   companyName: string;
   tradeName: string;
@@ -911,6 +913,9 @@ export interface CompanySettings {
   defaultClientId?: string;
   defaultClientName?: string;
   defaultPaymentMethod?: PaymentMethod;
+  pixKeyType?: PixKeyType;
+  pixKey?: string;
+  pixBeneficiaryName?: string;
 }
 
 export interface ServiceCatalogItem {

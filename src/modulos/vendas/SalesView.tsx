@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Plus,
   Trash2,
@@ -31,6 +31,11 @@ import { LiveSearchInput } from '../../components/LiveSearchInput';
 import { RecordDetailModal } from '../../components/RecordDetailModal';
 import { ViewModeToggle, ViewMode } from '../../components/ViewModeToggle';
 import { useRowHoverTooltip } from '../../components/RowHoverTooltip';
+import {
+  DEFAULT_APP_DOCUMENT_TITLE,
+  getSaleDocumentName,
+  printWithDocumentTitle
+} from '../../utils/documentExportHelpers';
 
 interface SalesViewProps {
   onSendToPdvAndNavigate?: (saleId: string) => void;
@@ -205,11 +210,22 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
       .join(' + ');
   };
 
-  const handlePrintSale = (_sale: DirectSale) => {
-    window.print();
+  useEffect(() => {
+    const activeSale = chargingSale || detailSale;
+    if (!activeSale) return;
+    const prevTitle = document.title;
+    document.title = getSaleDocumentName(activeSale);
+    return () => {
+      document.title = prevTitle || DEFAULT_APP_DOCUMENT_TITLE;
+    };
+  }, [chargingSale, detailSale]);
+
+  const handlePrintSale = (sale: DirectSale) => {
+    printWithDocumentTitle(getSaleDocumentName(sale), 100);
   };
 
   const handleDownloadSale = (sale: DirectSale) => {
+    const saleFileBaseName = getSaleDocumentName(sale);
     const companyLogoHtml = companySettings.logoUrl
       ? `<img src="${companySettings.logoUrl}" style="max-height: 55px; max-width: 160px; object-fit: contain; margin-bottom: 8px; display: block;" alt="Logo" />`
       : '';
@@ -227,7 +243,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <title>Venda_${sale.code}_${sale.clientName}</title>
+  <title>${saleFileBaseName}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; padding: 30px; color: #363739; margin: 0; }
     .header { border-bottom: 2px solid #53383e; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-start; }
@@ -291,7 +307,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `Venda_${sale.code}_${sale.clientName.replace(/\s+/g, '_')}.html`;
+    link.download = `${saleFileBaseName}.html`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

@@ -17,6 +17,7 @@ import {
 import { useApp, formatBRL } from '../../context/AppContext';
 import { EmployeeProfitabilityReport } from '../../types';
 import { getAvailableMonths } from '../../utils/financialHelpers';
+import { buildDocumentFileName, printWithDocumentTitle } from '../../utils/documentExportHelpers';
 
 export const EmployeeProfitabilityReportView: React.FC = () => {
   const { 
@@ -122,7 +123,10 @@ export const EmployeeProfitabilityReportView: React.FC = () => {
   };
 
   const handlePrint = () => {
-    window.print();
+    printWithDocumentTitle(
+      buildDocumentFileName('Relatorio-Lucratividade', selectedMonthYear),
+      80
+    );
   };
 
   return (

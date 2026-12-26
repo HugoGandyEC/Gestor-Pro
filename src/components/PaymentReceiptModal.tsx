@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Printer,
@@ -22,6 +22,10 @@ import {
   RECEIPT_METHOD_LABELS
 } from '../utils/receiptPdfGenerator';
 import { getOsReceiptClassificationTitle } from '../utils/pixBrCode';
+import {
+  DEFAULT_APP_DOCUMENT_TITLE,
+  getReceiptDocumentName
+} from '../utils/documentExportHelpers';
 import { WhatsAppModal } from './WhatsAppModal';
 
 interface PaymentReceiptModalProps {
@@ -34,6 +38,15 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({ receip
   const [formatMode, setFormatMode] = useState<'thermal' | 'a4'>('a4');
   const [copiedFeedback, setCopiedFeedback] = useState<string | null>(null);
   const [isWhatsAppOpen, setIsWhatsAppOpen] = useState(false);
+
+  useEffect(() => {
+    if (!receipt) return;
+    const prevTitle = document.title;
+    document.title = getReceiptDocumentName(receipt, formatMode);
+    return () => {
+      document.title = prevTitle || DEFAULT_APP_DOCUMENT_TITLE;
+    };
+  }, [receipt, formatMode]);
 
   if (!receipt) return null;
 
@@ -57,6 +70,8 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({ receip
 
   const handlePrint = () => {
     const isThermal = formatMode === 'thermal';
+    const prevTitle = document.title;
+    document.title = getReceiptDocumentName(receipt, formatMode);
     let styleEl = document.getElementById('receipt-dynamic-page-style') as HTMLStyleElement | null;
 
     if (isThermal) {
@@ -79,6 +94,7 @@ export const PaymentReceiptModal: React.FC<PaymentReceiptModalProps> = ({ receip
       document.body.classList.remove('printing-receipt-thermal');
       const el = document.getElementById('receipt-dynamic-page-style');
       if (el) el.remove();
+      document.title = prevTitle || DEFAULT_APP_DOCUMENT_TITLE;
       window.removeEventListener('afterprint', cleanup);
     };
 

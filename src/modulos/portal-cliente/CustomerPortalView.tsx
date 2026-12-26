@@ -38,6 +38,7 @@ import {
   LogOut
 } from 'lucide-react';
 import { useApp, formatBRL, formatDateBR } from '../../context/AppContext';
+import { buildDocumentFileName, printWithDocumentTitle } from '../../utils/documentExportHelpers';
 import { getServiceOrderStatusMeta } from '../../utils/serviceOrderStatus';
 import { CustomerPortalTicket, ServiceOrder, DirectSale, Client, ClientAddress } from '../../types';
 import { getTenantClientId } from '../../security/rbac';
@@ -1644,7 +1645,12 @@ export const CustomerPortalView: React.FC = () => {
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button
-                onClick={() => window.print()}
+                onClick={() =>
+                  printWithDocumentTitle(
+                    buildDocumentFileName('Comprovante', viewingPurchase.code),
+                    80
+                  )
+                }
                 className="px-3.5 py-1.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />

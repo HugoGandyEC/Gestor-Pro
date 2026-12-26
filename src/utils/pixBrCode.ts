@@ -2,18 +2,19 @@ import QRCode from 'qrcode';
 import {
   CompanySettings,
   PaymentReceiptKind,
+  PixKeyType,
   ServiceOrder,
   WarrantyPolicy,
 } from '../types';
 
 /**
- * Remove acentos e caracteres não-ASCII para conformidade com o padrão EMVCo / BACEN BR Code.
+ * Remove acentos e caracteres não permitidos para máxima compatibilidade EMVCo / BACEN BR Code.
  */
 function normalizeEmvText(input: string, maxLen: number, fallback: string): string {
   const cleaned = (input || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^A-Za-z0-9 \-./]/g, ' ')
+    .replace(/[^A-Za-z0-9 ]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .toUpperCase();
@@ -59,21 +60,150 @@ export function formatCnpjDisplay(cnpj?: string): string {
   return (cnpj || '').trim();
 }
 
+export function formatCpfDisplay(cpf?: string): string {
+  const digits = extractCnpjDigits(cpf);
+  if (digits.length === 11) {
+    return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9, 11)}`;
+  }
+  return (cpf || '').trim();
+}
+
+export function formatPhonePixDisplay(phone?: string): string {
+  const digits = extractCnpjDigits(phone);
+  const local = digits.startsWith('55') && digits.length >= 12 ? digits.slice(2) : digits;
+  if (local.length === 11) {
+    return `(${local.slice(0, 2)}) ${local.slice(2, 7)}-${local.slice(7)}`;
+  }
+  if (local.length === 10) {
+    return `(${local.slice(0, 2)}) ${local.slice(2, 6)}-${local.slice(6)}`;
+  }
+  return (phone || '').trim();
+}
+
+const PIX_KEY_TYPE_LABELS: Record<PixKeyType, string> = {
+  cnpj: 'CNPJ',
+  cpf: 'CPF',
+  telefone: 'Celular/Telefone',
+  email: 'E-mail',
+  aleatoria: 'Chave Aleatória',
+};
+
 export interface PixBrCodeResult {
   payload: string;
   pixKey: string;
   pixKeyDisplay: string;
+  pixKeyType: PixKeyType;
+  pixKeyTypeLabel: string;
+  pixKeyShortLabel: string;
+  hasValidPixKey: boolean;
   hasValidCnpjKey: boolean;
   amount: number | null;
   isStaticOpenValue: boolean;
   merchantName: string;
+  beneficiaryDisplayName: string;
   merchantCity: string;
   txid: string;
 }
 
+function resolveCompanyPixKey(company: CompanySettings): {
+  pixKey: string;
+  pixKeyDisplay: string;
+  pixKeyType: PixKeyType;
+  hasValidPixKey: boolean;
+} {
+  const configuredRaw = (company.pixKey || '').trim();
+  const configuredType = company.pixKeyType;
+
+  // Se o usuário cadastrou uma Chave PIX específica nas Configurações
+  if (configuredRaw) {
+    const type: PixKeyType =
+      configuredType ||
+      (configuredRaw.includes('@')
+        ? 'email'
+        : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(configuredRaw)
+        ? 'aleatoria'
+        : extractCnpjDigits(configuredRaw).length === 14
+        ? 'cnpj'
+        : extractCnpjDigits(configuredRaw).length === 11
+        ? 'cpf'
+        : 'aleatoria');
+
+    if (type === 'cnpj') {
+      const digits = extractCnpjDigits(configuredRaw);
+      const valid = digits.length === 14;
+      return {
+        pixKey: valid ? digits : '',
+        pixKeyDisplay: valid ? formatCnpjDisplay(digits) : configuredRaw,
+        pixKeyType: 'cnpj',
+        hasValidPixKey: valid,
+      };
+    }
+
+    if (type === 'cpf') {
+      const digits = extractCnpjDigits(configuredRaw);
+      const valid = digits.length === 11;
+      return {
+        pixKey: valid ? digits : '',
+        pixKeyDisplay: valid ? formatCpfDisplay(digits) : configuredRaw,
+        pixKeyType: 'cpf',
+        hasValidPixKey: valid,
+      };
+    }
+
+    if (type === 'telefone') {
+      const digits = extractCnpjDigits(configuredRaw);
+      const normalized = digits.startsWith('55') && digits.length >= 12 ? `+${digits}` : digits.length >= 10 ? `+55${digits}` : '';
+      const valid = /^\+55\d{10,11}$/.test(normalized);
+      return {
+        pixKey: valid ? normalized : '',
+        pixKeyDisplay: formatPhonePixDisplay(configuredRaw),
+        pixKeyType: 'telefone',
+        hasValidPixKey: valid,
+      };
+    }
+
+    if (type === 'email') {
+      const lower = configuredRaw.toLowerCase();
+      const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lower);
+      return {
+        pixKey: valid ? lower : '',
+        pixKeyDisplay: lower,
+        pixKeyType: 'email',
+        hasValidPixKey: valid,
+      };
+    }
+
+    return {
+      pixKey: configuredRaw,
+      pixKeyDisplay: configuredRaw,
+      pixKeyType: 'aleatoria',
+      hasValidPixKey: configuredRaw.length >= 8,
+    };
+  }
+
+  // Fallback padrão: usar o CNPJ da empresa cadastrado em Configurações
+  const cnpjDigits = extractCnpjDigits(company.cnpj);
+  if (cnpjDigits.length === 14) {
+    return {
+      pixKey: cnpjDigits,
+      pixKeyDisplay: formatCnpjDisplay(cnpjDigits),
+      pixKeyType: 'cnpj',
+      hasValidPixKey: true,
+    };
+  }
+
+  return {
+    pixKey: '',
+    pixKeyDisplay: (company.cnpj || '').trim() || 'Não cadastrada',
+    pixKeyType: 'cnpj',
+    hasValidPixKey: false,
+  };
+}
+
 /**
- * Gera payload oficial BR Code (PIX Copia e Cola) utilizando o CNPJ da empresa como chave PIX.
- * - Se `amount` > 0: inclui tag 54 com valor exato (saldo restante da OS).
+ * Gera payload oficial BR Code (PIX Copia e Cola) utilizando a Chave PIX configurada da empresa
+ * (ou automaticamente o CNPJ da empresa quando nenhuma chave específica for informada).
+ * - Se `amount` > 0: inclui tag 54 com valor exato (saldo restante da OS/Venda).
  * - Se `amount` for nulo, indefinido ou <= 0: omite tag 54 (QR Code estático para o cliente digitar o valor).
  */
 export function buildCompanyCnpjPixBrCode(params: {
@@ -82,23 +212,16 @@ export function buildCompanyCnpjPixBrCode(params: {
   txidSource?: string;
 }): PixBrCodeResult {
   const { company, amount, txidSource } = params;
-  const cnpjDigits = extractCnpjDigits(company.cnpj);
-  const hasValidCnpjKey = cnpjDigits.length === 14;
-  // Chave PIX CNPJ oficial no BACEN é composta exclusivamente pelos 14 dígitos numéricos
-  const pixKey = hasValidCnpjKey
-    ? cnpjDigits
-    : cnpjDigits || (company.email || '').trim().toLowerCase() || '00000000000000';
-  const pixKeyDisplay = hasValidCnpjKey
-    ? formatCnpjDisplay(cnpjDigits)
-    : cnpjDigits
-    ? company.cnpj
-    : company.cnpj || 'CNPJ não cadastrado';
+  const resolved = resolveCompanyPixKey(company);
+  const { pixKey, pixKeyDisplay, pixKeyType, hasValidPixKey } = resolved;
 
-  const merchantName = normalizeEmvText(
-    company.tradeName || company.companyName || 'FIRE GESTAO',
-    25,
-    'FIRE GESTAO'
-  );
+  const beneficiaryDisplayName =
+    (company.pixBeneficiaryName || '').trim() ||
+    (company.tradeName || '').trim() ||
+    (company.companyName || '').trim() ||
+    'FIRE GESTÃO';
+
+  const merchantName = normalizeEmvText(beneficiaryDisplayName, 25, 'FIRE GESTAO');
   const merchantCity = normalizeEmvText(company.city || 'BRASILIA', 15, 'BRASILIA');
 
   const rawTxid = (txidSource || '')
@@ -114,43 +237,54 @@ export function buildCompanyCnpjPixBrCode(params: {
       ? Number(Number(amount).toFixed(2))
       : null;
 
-  // Tag 26: Merchant Account Information (PIX)
-  const merchantAccountInfo = tlv(
-    '26',
-    tlv('00', 'br.gov.bcb.pix') + tlv('01', pixKey)
-  );
+  let payload = '';
+  if (hasValidPixKey && pixKey) {
+    // Tag 26: Merchant Account Information (PIX)
+    const merchantAccountInfo = tlv(
+      '26',
+      tlv('00', 'br.gov.bcb.pix') + tlv('01', pixKey)
+    );
 
-  // Tag 62: Additional Data Field Template (Reference Label / TXID)
-  const additionalData = tlv('62', tlv('05', txid));
+    // Tag 62: Additional Data Field Template (Reference Label / TXID)
+    const additionalData = tlv('62', tlv('05', txid));
 
-  let payloadWithoutCrc =
-    tlv('00', '01') +
-    merchantAccountInfo +
-    tlv('52', '0000') +
-    tlv('53', '986');
+    let payloadWithoutCrc =
+      tlv('00', '01') +
+      merchantAccountInfo +
+      tlv('52', '0000') +
+      tlv('53', '986');
 
-  if (numericAmount !== null) {
-    payloadWithoutCrc += tlv('54', numericAmount.toFixed(2));
+    if (numericAmount !== null) {
+      payloadWithoutCrc += tlv('54', numericAmount.toFixed(2));
+    }
+
+    payloadWithoutCrc +=
+      tlv('58', 'BR') +
+      tlv('59', merchantName) +
+      tlv('60', merchantCity) +
+      additionalData +
+      '6304';
+
+    const crc = crc16Ccitt(payloadWithoutCrc);
+    payload = `${payloadWithoutCrc}${crc}`;
   }
 
-  payloadWithoutCrc +=
-    tlv('58', 'BR') +
-    tlv('59', merchantName) +
-    tlv('60', merchantCity) +
-    additionalData +
-    '6304';
-
-  const crc = crc16Ccitt(payloadWithoutCrc);
-  const payload = `${payloadWithoutCrc}${crc}`;
+  const pixKeyTypeLabel = PIX_KEY_TYPE_LABELS[pixKeyType] || 'CNPJ';
+  const pixKeyShortLabel = pixKeyType === 'aleatoria' ? 'Chave Aleatória' : `Chave ${pixKeyTypeLabel}`;
 
   return {
     payload,
     pixKey,
     pixKeyDisplay,
-    hasValidCnpjKey,
+    pixKeyType,
+    pixKeyTypeLabel,
+    pixKeyShortLabel,
+    hasValidPixKey,
+    hasValidCnpjKey: hasValidPixKey,
     amount: numericAmount,
     isStaticOpenValue: numericAmount === null,
     merchantName,
+    beneficiaryDisplayName,
     merchantCity,
     txid,
   };
@@ -160,6 +294,7 @@ export function buildCompanyCnpjPixBrCode(params: {
  * Gera uma imagem PNG Data URL de QR Code escaneável a partir do payload BR Code.
  */
 export async function generatePixQrDataUrl(payload: string, width = 240): Promise<string> {
+  if (!payload || !payload.trim()) return '';
   try {
     return await QRCode.toDataURL(payload, {
       errorCorrectionLevel: 'M',

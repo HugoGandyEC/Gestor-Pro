@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { CompanySettings, PaymentMethod, PaymentReceipt } from '../types';
 import { getOsReceiptClassificationTitle } from './pixBrCode';
+import { getReceiptDocumentName } from './documentExportHelpers';
 
 export const RECEIPT_METHOD_LABELS: Record<PaymentMethod, string> = {
   pix: 'PIX',
@@ -511,7 +512,7 @@ export const downloadReceiptPdf = (
     { align: 'center' }
   );
 
-  doc.save(`Recibo_${receipt.receiptNumber}_${receipt.sourceCode}.pdf`);
+  doc.save(`${getReceiptDocumentName(receipt, 'a4')}.pdf`);
 };
 
 const downloadThermal80mmPdf = (receipt: PaymentReceipt, company: CompanySettings): void => {
@@ -637,5 +638,5 @@ const downloadThermal80mmPdf = (receipt: PaymentReceipt, company: CompanySetting
   y += 3.5;
   doc.text('Assinatura', w / 2, y, { align: 'center' });
 
-  doc.save(`Recibo_80mm_${receipt.receiptNumber}.pdf`);
+  doc.save(`${getReceiptDocumentName(receipt, 'thermal')}.pdf`);
 };

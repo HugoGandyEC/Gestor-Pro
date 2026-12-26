@@ -599,14 +599,16 @@ export const ServiceOrderPrintTemplate: React.FC<ServiceOrderPrintTemplateProps>
             )}
           </div>
 
-          {/* QR Code PIX Inteligente (Chave CNPJ + Saldo Restante) */}
+          {/* QR Code PIX Inteligente (Chave PIX da Empresa + Saldo Restante) */}
           <div className="border-2 border-slate-800 rounded-sm overflow-hidden flex flex-col bg-white">
-            <div className="bg-slate-900 text-white px-2.5 py-1.5 flex items-center justify-between">
+            <div className="bg-slate-900 text-white px-2.5 py-1.5 flex items-center justify-between gap-2">
               <span className="font-black text-[10px] uppercase tracking-wider flex items-center gap-1.5">
-                <QrCode className="w-3.5 h-3.5 text-emerald-400" />
-                Pague via PIX (Chave CNPJ)
+                <QrCode className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                Pague via PIX
               </span>
-              <span className="text-[8.5px] font-mono font-bold text-emerald-300">BR Code</span>
+              <span className="text-[8.5px] font-mono font-bold text-emerald-300 uppercase">
+                {pixData.pixKeyShortLabel}
+              </span>
             </div>
 
             <div className="p-3 flex-1 flex flex-col items-center justify-center text-center gap-1.5">
@@ -619,7 +621,16 @@ export const ServiceOrderPrintTemplate: React.FC<ServiceOrderPrintTemplateProps>
                     Saldo: {formatBRL(0)}
                   </div>
                   <div className="text-[9px] text-emerald-700 mt-1">
-                    Chave PIX CNPJ: {pixData.pixKeyDisplay}
+                    Chave PIX ({pixData.pixKeyTypeLabel}): {pixData.pixKeyDisplay}
+                  </div>
+                </div>
+              ) : !pixData.hasValidPixKey ? (
+                <div className="py-4 px-3 rounded-lg bg-amber-50 border border-amber-200 w-full space-y-1">
+                  <div className="text-[10.5px] font-black uppercase text-amber-900">
+                    Chave PIX não configurada
+                  </div>
+                  <div className="text-[9px] text-amber-800 leading-snug">
+                    Cadastre o CNPJ ou uma Chave PIX da empresa em <strong>Configurações</strong> para gerar o QR Code automaticamente.
                   </div>
                 </div>
               ) : (
@@ -637,9 +648,9 @@ export const ServiceOrderPrintTemplate: React.FC<ServiceOrderPrintTemplateProps>
                     )}
                   </div>
 
-                  {/* Legenda Obrigatória & Valor Correspondente */}
-                  <div className="text-[11px] font-black text-slate-900 uppercase tracking-tight">
-                    Pague via PIX (Chave CNPJ)
+                  {/* Instrução Limpa & Valor Correspondente */}
+                  <div className="text-[10px] font-bold text-slate-700">
+                    Escaneie o QR Code no app do seu banco
                   </div>
 
                   {hasDefinedValue ? (
@@ -658,20 +669,15 @@ export const ServiceOrderPrintTemplate: React.FC<ServiceOrderPrintTemplateProps>
                   )}
 
                   <div className="text-[9.5px] font-bold text-slate-800">
-                    Chave CNPJ: <span className="font-mono">{pixData.pixKeyDisplay}</span>
+                    Chave PIX ({pixData.pixKeyTypeLabel}):{' '}
+                    <span className="font-mono">{pixData.pixKeyDisplay}</span>
                   </div>
                   <div className="text-[8.5px] text-slate-600 font-medium">
-                    Favorecido: {companyDisplayName}
+                    Favorecido: {pixData.beneficiaryDisplayName}
                     {totalPaid > 0.01 && hasDefinedValue && (
                       <span> · (Abatido {formatBRL(totalPaid)} já pago)</span>
                     )}
                   </div>
-
-                  {!pixData.hasValidCnpjKey && (
-                    <div className="text-[8px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5 print:hidden">
-                      Cadastre o CNPJ completo da empresa em Configurações para chave PIX CNPJ válida.
-                    </div>
-                  )}
 
                   {/* Botão Copiar PIX Copia e Cola (não sai na impressão) */}
                   <button

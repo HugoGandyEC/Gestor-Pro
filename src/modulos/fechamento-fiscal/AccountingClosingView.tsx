@@ -21,6 +21,7 @@ import {
   getMonthLabelBR,
   isServiceOrderFinishedForDRE
 } from '../../utils/financialHelpers';
+import { buildDocumentFileName, printWithDocumentTitle } from '../../utils/documentExportHelpers';
 
 export const AccountingClosingView: React.FC = () => {
   const [driveLoading, setDriveLoading] = React.useState(false);
@@ -182,7 +183,12 @@ Salvo automaticamente via Google Drive pelo FIRE GESTÃO.
           </button>
 
           <button
-            onClick={() => window.print()}
+            onClick={() =>
+              printWithDocumentTitle(
+                buildDocumentFileName('Fechamento-Fiscal', selectedMonthYear),
+                80
+              )
+            }
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg shadow-xs cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />

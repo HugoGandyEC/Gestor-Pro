@@ -4241,17 +4241,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       syncOrderToCloud(newOrder);
     }
 
-    // Advance sequence number
+    // Advance sequence number (keep companySettings.sequenceSettings in sync)
     if (isBudget) {
-      setSequenceSettings(prev => ({
-        ...prev,
-        budgetNextNumber: (prev.budgetNextNumber ?? 501) + 1
-      }));
+      setSequenceSettings(prev => {
+        const updated = {
+          ...prev,
+          budgetNextNumber: (prev.budgetNextNumber ?? 1) + 1
+        };
+        setCompanySettings(c => ({ ...c, sequenceSettings: updated }));
+        return updated;
+      });
     } else {
-      setSequenceSettings(prev => ({
-        ...prev,
-        serviceOrderNextNumber: (prev.serviceOrderNextNumber ?? 2025020328) + 1
-      }));
+      setSequenceSettings(prev => {
+        const updated = {
+          ...prev,
+          serviceOrderNextNumber: (prev.serviceOrderNextNumber ?? 1) + 1
+        };
+        setCompanySettings(c => ({ ...c, sequenceSettings: updated }));
+        return updated;
+      });
     }
 
     // If order has parts, deduce from stock automatically!
@@ -4335,10 +4343,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (targetType === 'os_aprovada') {
       const newOsCode = getNextServiceOrderCode();
-      setSequenceSettings(prev => ({
-        ...prev,
-        serviceOrderNextNumber: (prev.serviceOrderNextNumber ?? 2025020328) + 1
-      }));
+      setSequenceSettings(prev => {
+        const updated = {
+          ...prev,
+          serviceOrderNextNumber: (prev.serviceOrderNextNumber ?? 1) + 1
+        };
+        setCompanySettings(c => ({ ...c, sequenceSettings: updated }));
+        return updated;
+      });
 
       updateServiceOrder(orderId, {
         code: newOsCode,
@@ -4349,10 +4361,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } else {
       // Convert to Direct Sale
       const saleCode = getNextSaleCode();
-      setSequenceSettings(prev => ({
-        ...prev,
-        saleNextNumber: (prev.saleNextNumber ?? 1001) + 1
-      }));
+      setSequenceSettings(prev => {
+        const updated = {
+          ...prev,
+          saleNextNumber: (prev.saleNextNumber ?? 1) + 1
+        };
+        setCompanySettings(c => ({ ...c, sequenceSettings: updated }));
+        return updated;
+      });
 
       const saleItems = target.parts.map(p => ({
         id: p.id,
@@ -4398,10 +4414,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addDirectSale = (sale: Omit<DirectSale, 'id' | 'code'>): DirectSale => {
     const code = getNextSaleCode();
-    setSequenceSettings(prev => ({
-      ...prev,
-      saleNextNumber: (prev.saleNextNumber ?? 1001) + 1
-    }));
+    setSequenceSettings(prev => {
+      const updated = {
+        ...prev,
+        saleNextNumber: (prev.saleNextNumber ?? 1) + 1
+      };
+      setCompanySettings(c => ({ ...c, sequenceSettings: updated }));
+      return updated;
+    });
 
     const newSale: DirectSale = {
       ...sale,
