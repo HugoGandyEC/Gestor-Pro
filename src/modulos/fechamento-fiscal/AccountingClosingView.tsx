@@ -22,6 +22,7 @@ import {
   isServiceOrderFinishedForDRE
 } from '../../utils/financialHelpers';
 import { buildDocumentFileName, printWithDocumentTitle } from '../../utils/documentExportHelpers';
+import { downloadAccountingClosingPdf } from '../../utils/documentPdfGenerators';
 
 export const AccountingClosingView: React.FC = () => {
   const [driveLoading, setDriveLoading] = React.useState(false);
@@ -184,6 +185,31 @@ Salvo automaticamente via Google Drive pelo FIRE GESTÃO.
 
           <button
             onClick={() =>
+              void downloadAccountingClosingPdf({
+                company: companySettings,
+                selectedMonthYear,
+                grossServicesRevenue,
+                totalGoodsRevenue,
+                totalGrossBilling,
+                estimatedTaxServices,
+                estimatedTaxGoods,
+                totalEstimatedTaxes,
+                effectiveTaxRatePercent,
+                totalCardFees,
+                totalPurchasesCost,
+                monthOrders,
+                monthSales
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg shadow-xs cursor-pointer"
+            title={`Baixar Fechamento Fiscal ${selectedMonthYear} em PDF`}
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Salvar PDF</span>
+          </button>
+
+          <button
+            onClick={() =>
               printWithDocumentTitle(
                 buildDocumentFileName('Fechamento-Fiscal', selectedMonthYear),
                 80
@@ -192,7 +218,7 @@ Salvo automaticamente via Google Drive pelo FIRE GESTÃO.
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg shadow-xs cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>Imprimir / Exportar PDF Contábil</span>
+            <span>Imprimir</span>
           </button>
         </div>
       </div>

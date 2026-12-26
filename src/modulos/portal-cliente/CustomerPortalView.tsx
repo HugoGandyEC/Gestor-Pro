@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { useApp, formatBRL, formatDateBR } from '../../context/AppContext';
 import { buildDocumentFileName, printWithDocumentTitle } from '../../utils/documentExportHelpers';
+import { downloadSalePdf } from '../../utils/documentPdfGenerators';
 import { getServiceOrderStatusMeta } from '../../utils/serviceOrderStatus';
 import { CustomerPortalTicket, ServiceOrder, DirectSale, Client, ClientAddress } from '../../types';
 import { getTenantClientId } from '../../security/rbac';
@@ -56,6 +57,7 @@ export const CustomerPortalView: React.FC = () => {
     updateServiceOrder,
     updateClient,
     currentUser,
+    companySettings,
     openLogoutModal
   } = useApp();
 
@@ -1644,6 +1646,44 @@ export const CustomerPortalView: React.FC = () => {
             </div>
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                onClick={() => {
+                  const saleForPdf: DirectSale = {
+                    id: viewingPurchase.id || viewingPurchase.code,
+                    code: viewingPurchase.code,
+                    clientId: viewingPurchase.clientId || currentClient?.id || '',
+                    clientName: viewingPurchase.clientName || currentClient?.name || 'Cliente',
+                    employeeId: viewingPurchase.employeeId || '',
+                    date: viewingPurchase.date,
+                    priceType: viewingPurchase.priceType || 'varejo',
+                    items: (viewingPurchase.items || []).map((it: any, idx: number) => ({
+                      id: it.id || String(idx + 1),
+                      productId: it.productId,
+                      name: it.name,
+                      quantity: Number(it.quantity || 1),
+                      price: Number(it.price || 0),
+                      cost: Number(it.cost || 0)
+                    })),
+                    discountType: viewingPurchase.discountType || 'fixed',
+                    discountValue: Number(viewingPurchase.discountValue || 0),
+                    calculatedDiscount: Number(viewingPurchase.calculatedDiscount || 0),
+                    total: Number(viewingPurchase.total || 0),
+                    paymentMethod: viewingPurchase.paymentMethod || 'pix',
+                    payments: viewingPurchase.payments,
+                    paymentStatus: viewingPurchase.paymentStatus || 'pago',
+                    status: viewingPurchase.status
+                  };
+                  void downloadSalePdf({
+                    sale: saleForPdf,
+                    company: companySettings,
+                    customFileBaseName: buildDocumentFileName('Comprovante', viewingPurchase.code)
+                  });
+                }}
+                className="px-3.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Salvar PDF</span>
+              </button>
               <button
                 onClick={() =>
                   printWithDocumentTitle(

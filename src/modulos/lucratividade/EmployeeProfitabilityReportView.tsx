@@ -18,6 +18,7 @@ import { useApp, formatBRL } from '../../context/AppContext';
 import { EmployeeProfitabilityReport } from '../../types';
 import { getAvailableMonths } from '../../utils/financialHelpers';
 import { buildDocumentFileName, printWithDocumentTitle } from '../../utils/documentExportHelpers';
+import { downloadProfitabilityReportPdf } from '../../utils/documentPdfGenerators';
 
 export const EmployeeProfitabilityReportView: React.FC = () => {
   const { 
@@ -173,8 +174,24 @@ export const EmployeeProfitabilityReportView: React.FC = () => {
           </div>
 
           <button
+            onClick={() =>
+              void downloadProfitabilityReportPdf({
+                company: companySettings,
+                selectedMonthYear,
+                reports,
+                vehicles
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors shadow-xs cursor-pointer"
+            title={`Baixar Relatório de Lucratividade ${selectedMonthYear} em PDF`}
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-700" />
+            <span>Salvar PDF</span>
+          </button>
+
+          <button
             onClick={handleExportCSV}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors shadow-xs"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors shadow-xs cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-slate-500" />
             <span>Exportar CSV</span>
@@ -182,7 +199,7 @@ export const EmployeeProfitabilityReportView: React.FC = () => {
 
           <button
             onClick={handlePrint}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors shadow-xs"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors shadow-xs cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>Imprimir Relatório</span>

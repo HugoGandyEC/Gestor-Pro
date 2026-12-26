@@ -57,6 +57,7 @@ import {
   DEFAULT_APP_DOCUMENT_TITLE,
   printWithDocumentTitle
 } from '../../utils/documentExportHelpers';
+import { downloadPdvMovementPdf } from '../../utils/documentPdfGenerators';
 
 type PdvSubTab = 'fila' | 'balcao' | 'vendas' | 'movimentacoes' | 'recibos' | 'fechamentos';
 type QueueFilter = 'todos' | 'enviados' | 'os' | 'vendas';
@@ -964,60 +965,9 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
     };
   }, [receiptMovement]);
 
-  // Download HTML Thermal Receipt
+  // Download PDF Thermal Receipt
   const handleDownloadReceipt = (mov: CashRegisterMovement) => {
-    const fileBaseName = buildDocumentFileName('Comprovante-PDV', mov.sourceCode || mov.id);
-    const html = `<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8">
-  <title>${fileBaseName}</title>
-  <style>
-    body { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; width: 320px; margin: 20px auto; color: #111; font-size: 12px; }
-    .center { text-align: center; }
-    .divider { border-top: 1px dashed #666; margin: 10px 0; }
-    .row { display: flex; justify-content: space-between; margin: 4px 0; }
-    .bold { font-weight: bold; }
-  </style>
-</head>
-<body>
-  <div class="center">
-    <div class="bold" style="font-size: 14px;">${companySettings.tradeName || companySettings.companyName}</div>
-    <div>${companySettings.cnpj ? `CNPJ: ${companySettings.cnpj}` : ''}</div>
-    <div>${companySettings.phone ? `Tel: ${companySettings.phone}` : ''}</div>
-  </div>
-  <div class="divider"></div>
-  <div class="center bold">COMPROVANTE DE CAIXA / PDV</div>
-  <div class="divider"></div>
-  <div class="row"><span>Documento:</span><span class="bold">${mov.sourceCode || mov.id}</span></div>
-  <div class="row"><span>Terminal:</span><span>${mov.terminalName || 'Caixa 01'}</span></div>
-  <div class="row"><span>Operador:</span><span>${mov.operatorName}</span></div>
-  <div class="row"><span>Data/Hora:</span><span>${new Date(mov.createdAt).toLocaleString('pt-BR')}</span></div>
-  ${mov.clientName ? `<div class="row"><span>Cliente:</span><span>${mov.clientName}</span></div>` : ''}
-  <div class="divider"></div>
-  <div class="bold" style="margin-bottom:4px;">Descrição:</div>
-  <div>${mov.description}</div>
-  <div class="divider"></div>
-  ${(mov.payments && mov.payments.length > 0 ? mov.payments : [{ method: mov.paymentMethod, amount: mov.grossAmount }]).map((p: any) => {
-    const brandTxt = p.cardBrand ? ` (${String(p.cardBrand).toUpperCase()}${p.installments && p.installments > 1 ? ` ${p.installments}x` : ''})` : '';
-    return `<div class="row"><span>${METHOD_LABELS[p.method as PaymentMethod]}${brandTxt}</span><span>R$ ${Number(p.amount).toFixed(2)}</span></div>`;
-  }).join('')}
-  <div class="divider"></div>
-  <div class="row bold" style="font-size: 14px;"><span>TOTAL PAGO:</span><span>R$ ${mov.grossAmount.toFixed(2)}</span></div>
-  ${mov.amountReceived ? `<div class="row"><span>Recebido Espécie:</span><span>R$ ${mov.amountReceived.toFixed(2)}</span></div>` : ''}
-  ${mov.changeAmount && mov.changeAmount > 0 ? `<div class="row bold"><span>TROCO:</span><span>R$ ${mov.changeAmount.toFixed(2)}</span></div>` : ''}
-  ${mov.nsu ? `<div class="row"><span>Autenticação / NSU:</span><span>${mov.nsu}</span></div>` : ''}
-  <div class="divider"></div>
-  <div class="center" style="font-size: 10px;">Documento não fiscal · Obrigado pela preferência!</div>
-</body>
-</html>`;
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `${fileBaseName}.html`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadPdvMovementPdf({ mov, company: companySettings });
   };
 
   return (
@@ -3422,10 +3372,11 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
                 <button
                   type="button"
                   onClick={() => handleDownloadReceipt(receiptMovement)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#363739] bg-[#f4f5f6] hover:bg-[#e5e6e8] border border-[#d8d8d8] rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg cursor-pointer"
+                  title="Salvar comprovante em PDF"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Baixar</span>
+                  <span>Salvar PDF</span>
                 </button>
               </div>
               <button

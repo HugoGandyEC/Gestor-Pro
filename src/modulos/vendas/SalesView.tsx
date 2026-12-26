@@ -36,6 +36,7 @@ import {
   getSaleDocumentName,
   printWithDocumentTitle
 } from '../../utils/documentExportHelpers';
+import { downloadSalePdf } from '../../utils/documentPdfGenerators';
 
 interface SalesViewProps {
   onSendToPdvAndNavigate?: (saleId: string) => void;
@@ -225,92 +226,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
   };
 
   const handleDownloadSale = (sale: DirectSale) => {
-    const saleFileBaseName = getSaleDocumentName(sale);
-    const companyLogoHtml = companySettings.logoUrl
-      ? `<img src="${companySettings.logoUrl}" style="max-height: 55px; max-width: 160px; object-fit: contain; margin-bottom: 8px; display: block;" alt="Logo" />`
-      : '';
-
-    const paymentLinesHtml = (sale.payments && sale.payments.length > 0 ? sale.payments : [{ id: '1', method: sale.paymentMethod, amount: sale.total, netAmount: sale.total }])
-      .map(p => {
-        const label = METHOD_LABELS[p.method] || p.method;
-        const brand = p.cardBrand ? ` · Bandeira: ${p.cardBrand.toUpperCase()}` : '';
-        const inst = p.method === 'cartao_credito' ? ` (${p.installments || 1}x)` : '';
-        return `<li>${label}${brand}${inst}: <strong>R$ ${Number(p.amount || 0).toFixed(2)}</strong></li>`;
-      })
-      .join('');
-
-    const html = `<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8">
-  <title>${saleFileBaseName}</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; padding: 30px; color: #363739; margin: 0; }
-    .header { border-bottom: 2px solid #53383e; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-start; }
-    .brand { font-size: 20px; font-weight: bold; color: #53383e; }
-    table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 12px; }
-    th { background: #53383e; color: #fff; padding: 8px 10px; text-align: left; }
-    td { padding: 8px 10px; border-bottom: 1px solid #d8d8d8; }
-    .total { margin-top: 20px; padding: 14px; background: #f6eff1; border-radius: 8px; text-align: right; font-size: 14px; font-weight: bold; color: #53383e; }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <div>
-      ${companyLogoHtml}
-      <div class="brand">${companySettings.tradeName || companySettings.companyName || 'GESTAOPRO'} · Comprovante de Venda</div>
-      <div style="font-size: 11px; color: #707174;">${companySettings.companyName || 'Varejo & Atacado'}</div>
-      <div style="font-size: 10px; color: #707174; margin-top: 2px;">
-        ${[companySettings.cnpj ? `CNPJ: ${companySettings.cnpj}` : '', companySettings.phone ? `Tel: ${companySettings.phone}` : '', companySettings.city ? `${companySettings.city}/${companySettings.state || ''}` : ''].filter(Boolean).join(' · ')}
-      </div>
-    </div>
-    <div style="text-align: right; font-size: 12px;">
-      <div><strong>Pedido Nº:</strong> ${sale.code}</div>
-      <div><strong>Data:</strong> ${sale.date}</div>
-      <div><strong>Tabela:</strong> ${sale.priceType.toUpperCase()}</div>
-      ${sale.status === 'cancelada' ? '<div style="color:#be123c;font-weight:bold;">STATUS: CANCELADA</div>' : ''}
-    </div>
-  </div>
-  <div style="font-size: 12px; margin-bottom: 15px;">
-    <strong>Cliente:</strong> ${sale.clientName}
-  </div>
-  <table>
-    <thead>
-      <tr>
-        <th>Item / Produto</th>
-        <th style="text-align: center;">Qtd</th>
-        <th style="text-align: right;">Unitário</th>
-        <th style="text-align: right;">Total</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${sale.items.map(it => `
-        <tr>
-          <td>${it.name}</td>
-          <td style="text-align: center;">${it.quantity}</td>
-          <td style="text-align: right;">R$ ${it.price.toFixed(2)}</td>
-          <td style="text-align: right;">R$ ${(it.price * it.quantity).toFixed(2)}</td>
-        </tr>
-      `).join('')}
-    </tbody>
-  </table>
-  <div style="margin-top: 15px; font-size: 12px;">
-    <strong>Formas de Pagamento:</strong>
-    <ul style="margin: 6px 0 0 18px; padding: 0;">${paymentLinesHtml}</ul>
-  </div>
-  <div class="total">
-    Total da Venda: R$ ${sale.total.toFixed(2)}
-    ${sale.calculatedDiscount > 0 ? `<br><span style="font-size: 11px; color: #e11d48;">Desconto Aplicado: -R$ ${sale.calculatedDiscount.toFixed(2)}</span>` : ''}
-  </div>
-</body>
-</html>`;
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `${saleFileBaseName}.html`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    void downloadSalePdf({ sale, company: companySettings });
   };
 
   const recalculateItemsForPriceType = (targetPriceType: 'varejo' | 'atacado') => {
@@ -1298,9 +1214,10 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
                   type="button"
                   onClick={() => handleDownloadSale(sale)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-white hover:bg-emerald-50 border border-slate-300 rounded-lg cursor-pointer"
+                  title={`Salvar PDF da Venda Nº ${sale.code}`}
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Baixar</span>
+                  <span>Salvar PDF</span>
                 </button>
                 {(() => {
                   const saleReceipts = getReceiptsForSource('venda', sale.id);
@@ -2456,9 +2373,10 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
                   type="button"
                   onClick={() => handleDownloadSale(chargingSale)}
                   className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#363739] bg-white border border-[#d8d8d8] rounded-lg hover:bg-[#d8d8d8]/30 cursor-pointer"
+                  title={`Salvar PDF da Venda Nº ${chargingSale.code}`}
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Baixar</span>
+                  <span>Salvar PDF</span>
                 </button>
               </div>
               <div className="flex items-center gap-2">

@@ -82,6 +82,7 @@ import {
   getServiceOrderDocumentName,
   printWithDocumentTitle
 } from '../../utils/documentExportHelpers';
+import { downloadServiceOrderPdf } from '../../utils/documentPdfGenerators';
 
 interface ServiceOrdersViewProps {
   isNewModalOpen: boolean;
@@ -1070,395 +1071,15 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   };
 
   const executeDownloadOS = async (os: ServiceOrder, includeWarranty: boolean) => {
-    const escapeHtml = (val?: string) =>
-      (val || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-
-    const activeParts = (os.parts || []).filter(p => p.name && p.name.trim() !== '');
-    const activeServices = (os.services || []).filter(s => s.name && s.name.trim() !== '');
-    const hasParts = activeParts.length > 0;
-    const hasServices = activeServices.length > 0;
-
-    const financials = calculateServiceOrderFinancials(os, getPaidAmountForSource('os', os.id));
-    const {
-      partsTotal,
-      servicesTotal: srvTotal,
-      visitFee,
-      discount,
-      grandTotal,
-      totalPaid,
-      remainingBalance: totalDue,
-      hasDefinedValue,
-      isFullyPaid
-    } = financials;
-
-    const pixInfo = buildCompanyCnpjPixBrCode({
+    const technicianName = employees.find(e => e.id === os.employeeId)?.name || 'Equipe Técnica';
+    await downloadServiceOrderPdf({
+      os,
       company: companySettings,
-      amount: hasDefinedValue && !isFullyPaid ? totalDue : null,
-      txidSource: os.code
+      technicianName,
+      paidFromReceipts: getPaidAmountForSource('os', os.id),
+      warrantyPolicies,
+      includeWarranty
     });
-    const pixQrPng = !isFullyPaid ? await generatePixQrDataUrl(pixInfo.payload, 240) : '';
-
-    const warrantyInfo = resolveServiceOrderWarrantyTerm(os, warrantyPolicies, companySettings);
-    const shouldRenderWarrantyPage = includeWarranty && warrantyInfo.canGenerateWarrantyTerm;
-
-    const companyDisplayName = companySettings.tradeName || companySettings.companyName || 'FIRE GESTÃO';
-    const companyAddressLine =
-      [
-        [companySettings.street, companySettings.number].filter(Boolean).join(', '),
-        companySettings.neighborhood,
-        companySettings.city ? `${companySettings.city} / ${companySettings.state || ''}` : ''
-      ]
-        .filter(Boolean)
-        .join(' - ') || 'Endereço Comercial Cadastrado';
-    const companyContactLine = [
-      companySettings.phone ? `Tel: ${companySettings.phone}` : '',
-      companySettings.email ? `E-mail: ${companySettings.email}` : '',
-      companySettings.cnpj ? `CNPJ: ${companySettings.cnpj}` : ''
-    ]
-      .filter(Boolean)
-      .join(' | ');
-
-    const addressParts = (os.clientAddress || '').split(' - ');
-    const streetPart = addressParts[0] || os.clientAddress || '';
-    const cityStatePart =
-      addressParts[1] ||
-      (companySettings.city ? `${companySettings.city} / ${companySettings.state || ''}` : '-');
-    const technician = employees.find(e => e.id === os.employeeId)?.name || 'Equipe Técnica';
-    const safeContractRef = escapeHtml(os.contractReference);
-
-    const buildStandardHeaderHtml = (badgeLabel: string, subLabel: string) => `
-  <div class="header">
-    <div style="display: flex; align-items: center; gap: 12px;">
-      ${
-        companySettings.logoUrl
-          ? `<img src="${companySettings.logoUrl}" alt="${escapeHtml(companyDisplayName)}" style="max-height: 54px; max-width: 140px; object-fit: contain; border-radius: 6px; flex-shrink: 0;" />`
-          : `<div style="width: 50px; height: 50px; border-radius: 8px; background: linear-gradient(135deg, #f59e0b, #ea580c); display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; flex-shrink: 0;">
-              <span style="font-size: 16px; font-weight: 900; line-height: 1;">${escapeHtml(companyDisplayName.slice(0, 2).toUpperCase())}</span>
-              <span style="font-size: 6px; font-weight: 900; letter-spacing: 0.5px; margin-top: 2px;">${escapeHtml(companyDisplayName.slice(0, 8).toUpperCase())}</span>
-            </div>`
-      }
-      <div>
-        <h1 class="company-title">${escapeHtml(companyDisplayName)}</h1>
-        ${
-          companySettings.companyName && companySettings.companyName !== companySettings.tradeName
-            ? `<div class="company-sub" style="color: #0f172a; font-weight: bold;">${escapeHtml(companySettings.companyName)}</div>`
-            : ''
-        }
-        <div class="company-sub">${escapeHtml(companyAddressLine)}</div>
-        ${
-          companyContactLine
-            ? `<div class="company-sub" style="color: #0f172a; font-weight: bold;">${escapeHtml(companyContactLine)}</div>`
-            : ''
-        }
-      </div>
-    </div>
-
-    <div style="border: 2px solid #0f172a; border-radius: 8px; overflow: hidden; background: #fff; text-align: center; min-width: 190px; flex-shrink: 0;">
-      <div style="background: #0f172a; color: #fff; padding: 4px 8px; font-size: 9.5px; font-weight: 900; letter-spacing: 1px; text-transform: uppercase;">
-        ${escapeHtml(badgeLabel)}
-      </div>
-      <div style="padding: 5px 8px; background: #f8fafc;">
-        <div style="font-size: 18px; font-weight: 900; font-family: monospace; color: #0f172a; letter-spacing: 1px;">
-          OS Nº ${escapeHtml(os.code)}
-        </div>
-        <div style="font-size: 8px; color: #475569; font-weight: bold; margin-top: 1px; text-transform: uppercase;">
-          ${escapeHtml(subLabel)}
-        </div>
-      </div>
-    </div>
-  </div>`;
-
-    const buildClientCardHtml = () => `
-    <div class="card" style="margin-bottom: 0;">
-      <div class="card-header">DADOS DO CLIENTE</div>
-      <div class="card-body">
-        <div><span class="label">NOME: </span><span style="font-weight: bold; text-transform: uppercase;">${escapeHtml(os.clientName)}</span></div>
-        <div style="display: flex; justify-content: space-between; margin-top: 3px;">
-          <div><span class="label">CPF/CNPJ: </span>${escapeHtml(os.clientDocument) || '-'}</div>
-          <div><span class="label">TEL: </span>${escapeHtml(os.clientPhone) || '-'}</div>
-        </div>
-        <div style="margin-top: 3px;"><span class="label">END.: </span>${escapeHtml(streetPart) || '-'}</div>
-        <div style="margin-top: 3px;"><span class="label">CIDADE: </span>${escapeHtml(cityStatePart)}</div>
-      </div>
-    </div>`;
-
-    const mainBadgeLabel =
-      os.status === 'orcamento_aberto' || os.status === 'aguardando_aprovacao'
-        ? 'ORÇAMENTO & PROPOSTA'
-        : 'ORDEM DE SERVIÇO';
-
-    const warrantyPageHtml = shouldRenderWarrantyPage
-      ? `
-  <div class="warranty-page">
-    ${buildStandardHeaderHtml('TERMO DE GARANTIA', `Vinculado à OS Nº ${os.code}`)}
-
-    <div class="grid-2">
-      ${buildClientCardHtml()}
-      <div class="card" style="margin-bottom: 0;">
-        <div class="card-header">DETALHES DA GARANTIA</div>
-        <div class="card-body">
-          <div><span class="label">POLÍTICA / MODALIDADE: </span><span style="font-weight: bold;">${escapeHtml(warrantyInfo.policyName)}</span></div>
-          <div style="display: flex; justify-content: space-between; margin-top: 3px;">
-            <div><span class="label">PRAZO: </span><strong>${warrantyInfo.days > 0 ? `${warrantyInfo.days} Dias` : 'Conforme Termo'}</strong></div>
-            <div><span class="label">VALIDADE: </span>${warrantyInfo.expiresAt ? formatDateBR(warrantyInfo.expiresAt) : 'A partir da entrega'}</div>
-          </div>
-          <div style="margin-top: 3px;"><span class="label">STATUS DA OS: </span><strong style="color: #065f46;">Entregue / Finalizada</strong></div>
-          ${totalDue > 0.01 ? `<div style="margin-top: 4px; padding: 3px 6px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 3px; font-size: 9px; color: #78350f;"><strong>Situação Financeira:</strong> Saldo pendente de <span style="font-family: monospace; font-weight: bold;">${formatBRL(totalDue)}</span> (garantia liberada pela finalização da OS).</div>` : ''}
-          <div style="margin-top: 3px;"><span class="label">EQUIPAMENTO: </span>${escapeHtml(os.equipmentType || '-')}${os.equipmentModel ? ` · ${escapeHtml(os.equipmentModel)}` : ''}${os.equipmentSerial ? ` (S/N: ${escapeHtml(os.equipmentSerial)})` : ''}</div>
-          ${safeContractRef ? `<div style="margin-top: 3px;"><span class="label">REF. CONTRATO: </span><strong>${safeContractRef}</strong></div>` : ''}
-        </div>
-      </div>
-    </div>
-
-    <div class="card" style="border: 2px solid #0f172a;">
-      <div style="background: #0f172a; color: #fff; padding: 6px 10px; font-size: 10px; font-weight: 900; text-transform: uppercase; display: flex; justify-content: space-between;">
-        <span>CLÁUSULAS E CONDIÇÕES DO TERMO DE GARANTIA</span>
-        <span style="font-family: monospace; color: #fcd34d;">OS Nº ${escapeHtml(os.code)}</span>
-      </div>
-      <div class="card-body" style="padding: 12px; font-size: 10.5px; line-height: 1.5; white-space: pre-line; min-height: 240px;">
-        ${escapeHtml(warrantyInfo.termsText)}
-      </div>
-    </div>
-
-    <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 8px 10px; font-size: 9.5px; color: #334155; margin-bottom: 14px;">
-      Declaro estar ciente e de acordo com todos os prazos, coberturas e exclusões descritas neste Termo de Garantia, referente aos serviços e/ou peças executados na <strong>Ordem de Serviço Nº ${escapeHtml(os.code)}</strong>.
-    </div>
-
-    <div class="signature-area">
-      <div>
-        ${os.signature ? `<div style="margin-bottom: -15px;"><img src="${os.signature.signatureDataUrl}" style="height: 35px;" /></div>` : ''}
-        <div class="sig-line">${escapeHtml(os.clientName)}</div>
-        <div style="font-size: 9px; color: #64748b;">Ciência e Assinatura do Cliente</div>
-      </div>
-      <div>
-        <div style="font-family: serif; font-style: italic; color: #1e293b; font-weight: bold; margin-bottom: -15px;">${escapeHtml(companyDisplayName)}</div>
-        <div class="sig-line">${escapeHtml(companyDisplayName)}</div>
-        <div style="font-size: 9px; color: #64748b;">Responsável pela Garantia</div>
-      </div>
-    </div>
-  </div>`
-      : '';
-
-    const osFileBaseName = getServiceOrderDocumentName(os, shouldRenderWarrantyPage);
-
-    const htmlContent = `<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8">
-  <title>${escapeHtml(osFileBaseName)}</title>
-  <style>
-    @page { size: A4 portrait; margin: 6mm; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; padding: 15px; color: #1f2937; margin: 0; background: #fff; font-size: 10.5px; line-height: 1.25; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 8px; gap: 12px; }
-    .company-title { font-size: 20px; font-weight: 900; text-transform: uppercase; color: #0f172a; margin: 0; line-height: 1; }
-    .company-sub { font-size: 9px; color: #4b5563; font-weight: 500; text-transform: uppercase; margin: 1px 0; }
-    .card { border: 1px solid #cbd5e1; border-radius: 4px; overflow: hidden; margin-bottom: 8px; }
-    .card-header { background: #eef3f8; padding: 4px 8px; font-size: 9.5px; font-weight: bold; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; color: #1e293b; letter-spacing: 0.5px; }
-    .card-body { padding: 6px 8px; }
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
-    .label { font-weight: bold; color: #334155; }
-    table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
-    th { background: #f8fafc; border-bottom: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; font-weight: bold; color: #1e293b; }
-    td { padding: 4px 6px; border-bottom: 1px solid #e2e8f0; }
-    .finance-row-total { background: #e8f5e9; font-weight: 900; }
-    .finance-row-due { background: ${totalDue > 0.01 ? '#ffebee' : '#e8f5e9'}; font-weight: 900; color: ${totalDue > 0.01 ? '#991b1b' : '#166534'}; }
-    .signature-area { margin-top: 20px; border-top: 1px solid #cbd5e1; padding-top: 10px; display: grid; grid-template-columns: 1fr 1fr; text-align: center; }
-    .sig-line { width: 200px; border-top: 1px solid #0f172a; margin: 20px auto 3px auto; font-weight: bold; font-size: 10.5px; text-transform: uppercase; }
-    .warranty-page { page-break-before: always; break-before: page; padding-top: 8px; }
-  </style>
-</head>
-<body>
-  ${buildStandardHeaderHtml(mainBadgeLabel, `Emissão: ${formatDateBR(os.openDate)}`)}
-
-  <div class="grid-2">
-    ${buildClientCardHtml()}
-
-    <div class="card" style="margin-bottom: 0;">
-      <div class="card-header">PRAZOS E RESPONSÁVEL</div>
-      <div class="card-body">
-        <div style="display: flex; justify-content: space-between;">
-          <div><span class="label">ENTRADA: </span>${formatDateBR(os.openDate)}</div>
-          <div><span class="label">PREVISÃO: </span>${formatDateBR(os.forecastDate)}</div>
-        </div>
-        <div style="display: flex; justify-content: space-between; margin-top: 3px;">
-          <div><span class="label">ENTREGA SERVIÇOS: </span>${os.completionDate ? formatDateBR(os.completionDate) : 'Em andamento'}</div>
-          <div><span class="label">GARANTIA: </span>${os.warrantyPeriodDays} Dias</div>
-        </div>
-        <div style="margin-top: 3px;">
-          <span class="label">TÉCNICO: </span><span style="font-weight: bold; text-transform: uppercase;">${escapeHtml(technician)}</span>
-        </div>
-        ${safeContractRef ? `<div style="margin-top: 3px;"><span class="label">REF. CONTRATO: </span><span style="font-weight: bold;">${safeContractRef}</span></div>` : ''}
-      </div>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-header">EQUIPAMENTO E DIAGNÓSTICO</div>
-    <div class="card-body">
-      <div>
-        <span class="label">EQUIPAMENTO: </span>
-        <span style="font-weight: bold;">${escapeHtml(os.equipmentType || 'Equipamento / Estrutura atendida')}${os.equipmentModel ? ` · ${escapeHtml(os.equipmentModel)}` : ''}${os.equipmentSerial ? ` (S/N: ${escapeHtml(os.equipmentSerial)})` : ''}</span>
-      </div>
-      <div style="margin-top: 6px;">
-        <div style="background: #f1f5f9; padding: 2px 6px; font-size: 9px; font-weight: bold; color: #475569; text-transform: uppercase; border: 1px solid #e2e8f0;">
-          DEFEITO RELATADO / DESCRIÇÃO DOS SERVIÇOS:
-        </div>
-        <div style="padding: 4px 6px; font-weight: 500;">
-          ${escapeHtml(os.description || 'Manutenção / Serviço Técnico')}
-        </div>
-      </div>
-    </div>
-  </div>
-
-  ${hasParts && hasServices ? `
-    <div class="grid-2" style="margin-top: 8px;">
-      <div class="card" style="margin-bottom: 0;">
-        <div class="card-header">PEÇAS / PRODUTOS</div>
-        <table>
-          <thead><tr><th>DESCRIÇÃO</th><th style="text-align: center; width: 45px;">QTD</th><th style="text-align: right; width: 75px;">TOTAL</th></tr></thead>
-          <tbody>
-            ${activeParts.map(p => `<tr><td>${escapeHtml(p.name)}</td><td style="text-align: center; font-family: monospace;">${Number(p.quantity).toFixed(2)}</td><td style="text-align: right; font-family: monospace;">${formatBRL(Number(p.price || 0) * Number(p.quantity || 1))}</td></tr>`).join('')}
-          </tbody>
-        </table>
-      </div>
-      <div class="card" style="margin-bottom: 0;">
-        <div class="card-header">MÃO DE OBRA</div>
-        <table>
-          <thead><tr><th>DESCRIÇÃO</th><th style="text-align: center; width: 45px;">QTD</th><th style="text-align: right; width: 75px;">TOTAL</th></tr></thead>
-          <tbody>
-            ${activeServices.map(s => `<tr><td>${escapeHtml(s.name)}</td><td style="text-align: center; font-family: monospace;">${Number(s.hours || 1).toFixed(2)}</td><td style="text-align: right; font-family: monospace;">${formatBRL(Number(s.price || 0))}</td></tr>`).join('')}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  ` : hasParts ? `
-    <div class="card" style="margin-top: 8px;">
-      <div class="card-header">PEÇAS / PRODUTOS (VENDA)</div>
-      <table>
-        <thead><tr><th>DESCRIÇÃO</th><th style="text-align: center; width: 55px;">QTD</th><th style="text-align: right; width: 85px;">UNITÁRIO</th><th style="text-align: right; width: 85px;">TOTAL</th></tr></thead>
-        <tbody>
-          ${activeParts.map(p => `<tr><td style="font-weight: 500;">${escapeHtml(p.name)}</td><td style="text-align: center; font-family: monospace;">${Number(p.quantity).toFixed(2)}</td><td style="text-align: right; font-family: monospace;">${formatBRL(Number(p.price || 0))}</td><td style="text-align: right; font-family: monospace; font-weight: bold;">${formatBRL(Number(p.price || 0) * Number(p.quantity || 1))}</td></tr>`).join('')}
-        </tbody>
-      </table>
-    </div>
-  ` : hasServices ? `
-    <div class="card" style="margin-top: 8px;">
-      <div class="card-header">MÃO DE OBRA (SERVIÇOS)</div>
-      <table>
-        <thead><tr><th>DESCRIÇÃO DO SERVIÇO</th><th style="text-align: center; width: 65px;">HORAS/QTD</th><th style="text-align: right; width: 85px;">TOTAL</th></tr></thead>
-        <tbody>
-          ${activeServices.map(s => `<tr><td style="font-weight: 500;">${escapeHtml(s.name)}</td><td style="text-align: center; font-family: monospace;">${Number(s.hours || 1).toFixed(2)}</td><td style="text-align: right; font-family: monospace; font-weight: bold;">${formatBRL(Number(s.price || 0))}</td></tr>`).join('')}
-        </tbody>
-      </table>
-    </div>
-  ` : ''}
-
-  <div class="grid-2" style="margin-top: 8px;">
-    <div class="card" style="margin-bottom: 0;">
-      <div class="card-header">RESUMO FINANCEIRO</div>
-      <table style="font-family: monospace;">
-        <tbody>
-          ${hasParts ? `<tr><td style="font-family: sans-serif;">Total Produtos</td><td style="text-align: right;">${formatBRL(partsTotal)}</td></tr>` : ''}
-          ${hasServices ? `<tr><td style="font-family: sans-serif;">Total Serviços</td><td style="text-align: right;">${formatBRL(srvTotal)}</td></tr>` : ''}
-          ${visitFee > 0 ? `<tr><td style="font-family: sans-serif;">Taxa de Visita Técnica</td><td style="text-align: right;">${formatBRL(visitFee)}</td></tr>` : ''}
-          ${discount > 0 ? `<tr style="color: #b91c1c;"><td style="font-family: sans-serif;">Desconto Concedido</td><td style="text-align: right;">-${formatBRL(discount)}</td></tr>` : ''}
-          <tr class="finance-row-total">
-            <td style="font-family: sans-serif; font-weight: 900;">VALOR TOTAL DA OS</td>
-            <td style="text-align: right; font-weight: 900;">${formatBRL(grandTotal)}</td>
-          </tr>
-          <tr>
-            <td style="font-family: sans-serif; font-weight: bold;">TOTAL PAGO</td>
-            <td style="text-align: right; font-weight: bold; color: #166534;">${formatBRL(totalPaid)}</td>
-          </tr>
-          <tr class="finance-row-due">
-            <td style="font-family: sans-serif; font-weight: 900;">SALDO RESTANTE A PAGAR</td>
-            <td style="text-align: right; font-weight: 900;">${formatBRL(totalDue)}</td>
-          </tr>
-        </tbody>
-      </table>
-      ${(os.payments && os.payments.length > 0) ? `
-        <div style="border-top: 1px solid #cbd5e1; padding: 5px 8px; background: #f8fafc;">
-          <div style="font-size: 8.5px; font-weight: bold; text-transform: uppercase; color: #334155; margin-bottom: 3px;">LANÇAMENTOS E PARCELAS</div>
-          <table style="font-size: 8.5px;">
-            <tbody>
-              ${os.payments.map((p, idx) => {
-                const tipoLabel = p.entryType === 'entrada' ? 'Entrada' : p.entryType === 'parcela' ? `Parcela ${p.installmentNumber || idx + 1}${p.totalInstallments ? '/' + p.totalInstallments : ''}` : 'À Vista';
-                const methodLabel = p.method === 'pix' ? 'PIX' : p.method === 'dinheiro' ? 'Dinheiro' : p.method === 'cartao_credito' ? 'Crédito' : p.method === 'cartao_debito' ? 'Débito' : p.method === 'boleto' ? 'Boleto' : 'Faturado 30d';
-                const statusLabel = p.status === 'pago' ? `Pago${p.paidAt ? ' em ' + formatDateBR(p.paidAt) : ''}` : `Venc. ${p.dueDate ? formatDateBR(p.dueDate) : '-'}`;
-                return `<tr>
-                  <td><strong>${tipoLabel}</strong> · ${methodLabel}</td>
-                  <td style="color: ${p.status === 'pago' ? '#166534' : '#475569'};">${statusLabel}</td>
-                  <td style="text-align: right; font-family: monospace; font-weight: bold;">${formatBRL(Number(p.amount || 0))}</td>
-                </tr>`;
-              }).join('')}
-            </tbody>
-          </table>
-        </div>
-      ` : ''}
-    </div>
-
-    <div class="card" style="margin-bottom: 0; border: 2px solid #0f172a; text-align: center; display: flex; flex-direction: column;">
-      <div style="background: #0f172a; color: #fff; padding: 5px 8px; font-size: 9.5px; font-weight: 900; text-transform: uppercase; display: flex; justify-content: space-between; align-items: center;">
-        <span>Pague via PIX</span>
-        <span style="font-family: monospace; color: #6ee7b7;">${escapeHtml(pixInfo.pixKeyShortLabel)}</span>
-      </div>
-      <div class="card-body" style="display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; padding: 10px;">
-        ${
-          isFullyPaid
-            ? `<div style="background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 6px; padding: 12px; width: 100%;">
-                <div style="font-size: 11px; font-weight: 900; color: #065f46; text-transform: uppercase;">OS 100% Quitada</div>
-                <div style="font-size: 16px; font-weight: 900; font-family: monospace; color: #047857; margin-top: 2px;">Saldo: ${formatBRL(0)}</div>
-                <div style="font-size: 9px; color: #065f46; margin-top: 4px;">Chave PIX (${escapeHtml(pixInfo.pixKeyTypeLabel)}): ${escapeHtml(pixInfo.pixKeyDisplay)}</div>
-              </div>`
-            : !pixInfo.hasValidPixKey
-            ? `<div style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; padding: 12px; width: 100%;">
-                <div style="font-size: 10.5px; font-weight: 900; color: #92400e; text-transform: uppercase;">Chave PIX não configurada</div>
-                <div style="font-size: 9px; color: #78350f; margin-top: 4px;">Cadastre o CNPJ ou uma Chave PIX em Configurações para gerar o QR Code automaticamente.</div>
-              </div>`
-            : `${pixQrPng ? `<div style="border: 2px solid #0f172a; padding: 4px; border-radius: 6px; width: 118px; height: 118px; margin: 0 auto 6px auto; background: #fff;"><img src="${pixQrPng}" alt="QR Code PIX" style="width: 100%; height: 100%; object-fit: contain;" /></div>` : ''}
-               <div style="font-weight: 700; font-size: 10px; color: #334155;">Escaneie o QR Code no app do seu banco</div>
-               ${
-                 hasDefinedValue
-                   ? `<div style="margin: 4px 0; padding: 3px 10px; background: #ecfdf5; border: 1px solid #6ee7b7; border-radius: 4px; font-weight: 900; font-size: 12px; font-family: monospace; color: #065f46;">Saldo a Pagar: ${formatBRL(totalDue)}</div>`
-                   : `<div style="margin: 4px 0; padding: 3px 8px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 4px; font-weight: bold; font-size: 9px; color: #92400e;">QR Code Estático · Valor em aberto (digite no app do banco)</div>`
-               }
-               <div style="font-weight: bold; font-size: 9.5px; color: #1e293b;">Chave PIX (${escapeHtml(pixInfo.pixKeyTypeLabel)}): <span style="font-family: monospace;">${escapeHtml(pixInfo.pixKeyDisplay)}</span></div>
-               <div style="font-size: 8.5px; color: #64748b;">Favorecido: ${escapeHtml(pixInfo.beneficiaryDisplayName)}</div>`
-        }
-      </div>
-    </div>
-  </div>
-
-  <div class="signature-area">
-    <div>
-      ${os.signature ? `<div style="margin-bottom: -15px;"><img src="${os.signature.signatureDataUrl}" style="height: 35px;" /></div>` : ''}
-      <div class="sig-line">${escapeHtml(os.clientName)}</div>
-      <div style="font-size: 9px; color: #64748b;">Assinatura do Cliente</div>
-    </div>
-    <div>
-      <div style="font-family: serif; font-style: italic; color: #1e293b; font-weight: bold; margin-bottom: -15px;">${escapeHtml(companyDisplayName)}</div>
-      <div class="sig-line">${escapeHtml(companyDisplayName)}</div>
-      <div style="font-size: 9px; color: #64748b;">Assinatura do Responsável Técnico</div>
-    </div>
-  </div>
-
-  ${warrantyPageHtml}
-</body>
-</html>`;
-
-    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${osFileBaseName}.html`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleDownloadOS = (os: ServiceOrder) => {
@@ -2792,9 +2413,10 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                   type="button"
                   onClick={() => handleDownloadOS(os)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 bg-white hover:bg-emerald-50 border border-slate-300 rounded-lg cursor-pointer"
+                  title={`Salvar PDF da OS Nº ${os.code}`}
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Baixar</span>
+                  <span>Salvar PDF</span>
                 </button>
                 <button
                   type="button"
@@ -2935,14 +2557,14 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                     Editar
                   </button>
                 )}
-                {/* Botão Salvar OS com o seu respectivo número */}
+                {/* Botão Salvar PDF da OS com o seu respectivo número */}
                 <button
                   onClick={() => handleDownloadOS(selectedOSForDetail)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-emerald-900 bg-emerald-50 border border-emerald-300 rounded-lg hover:bg-emerald-100 transition-colors shadow-2xs cursor-pointer"
-                  title={`Salvar e Baixar o documento oficial da OS Nº ${selectedOSForDetail.code}`}
+                  title={`Salvar e Baixar em PDF o documento oficial da OS Nº ${selectedOSForDetail.code}`}
                 >
                   <Download className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>Salvar OS Nº {selectedOSForDetail.code}</span>
+                  <span>Salvar PDF OS Nº {selectedOSForDetail.code}</span>
                 </button>
 
                 {/* Botão Imprimir OS com o seu respectivo número */}
@@ -5621,10 +5243,10 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                   type="button"
                   onClick={() => handleDownloadOS(chargingOS)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#363739] bg-white hover:bg-[#d8d8d8]/40 border border-[#d8d8d8] rounded-lg transition-colors cursor-pointer"
-                  title="Baixar fatura em arquivo HTML/PDF"
+                  title="Salvar fatura em formato PDF"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Baixar Fatura</span>
+                  <span>Salvar Fatura PDF</span>
                 </button>
               </div>
 
