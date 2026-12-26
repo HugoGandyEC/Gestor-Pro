@@ -908,6 +908,9 @@ export interface CompanySettings {
   sequenceSettings?: SequenceSettings;
   logoUrl?: string;
   pdvDeletePassword?: string;
+  defaultClientId?: string;
+  defaultClientName?: string;
+  defaultPaymentMethod?: PaymentMethod;
 }
 
 export interface ServiceCatalogItem {

@@ -92,15 +92,15 @@ export const ClientsView: React.FC = () => {
   const [addresses, setAddresses] = useState<ClientAddress[]>([
     {
       id: 'addr-init',
-      title: 'Sede Principal',
+      title: '',
       isDefault: true,
-      cep: '01001-000',
+      cep: '',
       street: '',
       number: '',
       complement: '',
       neighborhood: '',
-      city: 'São Paulo',
-      state: 'SP',
+      city: '',
+      state: '',
       referencePoint: ''
     }
   ]);
@@ -174,21 +174,17 @@ export const ClientsView: React.FC = () => {
   // Address Handlers
   const handleAddAddress = () => {
     const nextNumber = addresses.length + 1;
-    const defaultTitle = personType === 'PJ' 
-      ? `Filial / Obra 0${nextNumber}` 
-      : `Endereço 0${nextNumber}`;
-      
     const newAddr: ClientAddress = {
       id: `addr-${Date.now()}-${nextNumber}`,
-      title: defaultTitle,
+      title: '',
       isDefault: addresses.length === 0,
-      cep: '01001-000',
+      cep: '',
       street: '',
       number: '',
       complement: '',
       neighborhood: '',
-      city: 'São Paulo',
-      state: 'SP',
+      city: '',
+      state: '',
       referencePoint: ''
     };
     setAddresses(prev => [...prev, newAddr]);
@@ -324,15 +320,15 @@ export const ClientsView: React.FC = () => {
     setAddresses([
       {
         id: `addr-${Date.now()}`,
-        title: 'Sede Principal',
+        title: '',
         isDefault: true,
-        cep: '01001-000',
+        cep: '',
         street: '',
         number: '',
         complement: '',
         neighborhood: '',
-        city: 'São Paulo',
-        state: 'SP',
+        city: '',
+        state: '',
         referencePoint: ''
       }
     ]);

@@ -51,11 +51,11 @@ export const SuppliersView: React.FC = () => {
   const [sContactPerson, setSContactPerson] = useState('');
   const [sEmail, setSEmail] = useState('');
   const [sPhone, setSPhone] = useState('');
-  const [sCep, setSCep] = useState('01001-000');
+  const [sCep, setSCep] = useState('');
   const [sStreet, setSStreet] = useState('');
   const [sNumber, setSNumber] = useState('');
-  const [sCity, setSCity] = useState('São Paulo');
-  const [sState, setSState] = useState('SP');
+  const [sCity, setSCity] = useState('');
+  const [sState, setSState] = useState('');
   const [sNotes, setSNotes] = useState('');
   const [isLoadingLookup, setIsLoadingLookup] = useState(false);
   const [lookupMessage, setLookupMessage] = useState<string | null>(null);
@@ -152,11 +152,11 @@ export const SuppliersView: React.FC = () => {
     setSContactPerson('');
     setSEmail('');
     setSPhone('');
-    setSCep('01001-000');
+    setSCep('');
     setSStreet('');
     setSNumber('');
-    setSCity('São Paulo');
-    setSState('SP');
+    setSCity('');
+    setSState('');
     setSNotes('');
     setLookupMessage(null);
     setIsSupplierModalOpen(true);
@@ -170,7 +170,7 @@ export const SuppliersView: React.FC = () => {
     setSContactPerson(sup.contactPerson || '');
     setSEmail(sup.email);
     setSPhone(sup.phone);
-    setSCep(sup.cep || '01001-000');
+    setSCep(sup.cep || '');
     setSStreet(sup.street || '');
     setSNumber(sup.number || '');
     setSCity(sup.city);

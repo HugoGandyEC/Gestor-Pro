@@ -170,27 +170,16 @@ export const PasswordRecoveryView: React.FC<PasswordRecoveryViewProps> = ({
 
       <div className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-5 sm:px-8 lg:px-10 py-8 sm:py-12 flex items-center">
         <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          {/* Coluna Esquerda: Identidade + Orientações seguras */}
+          {/* Coluna Esquerda: Identidade do Sistema */}
           <div className="lg:col-span-5 flex flex-col items-center lg:items-start text-center lg:text-left space-y-5">
             <div className="flex flex-col sm:flex-row items-center gap-4">
-              {companySettings.logoUrl ? (
-                <div className="p-3 rounded-2xl bg-white border border-orange-200/80 shadow-md shrink-0">
-                  <img
-                    src={companySettings.logoUrl}
-                    alt={companyDisplayName}
-                    referrerPolicy="no-referrer"
-                    className="h-14 sm:h-16 max-w-[180px] object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#FFFBEB] via-[#FEF3C7] to-[#FFEDD5] border border-orange-300/70 flex items-center justify-center shadow-md shrink-0">
-                  <FireBrandIcon className="w-11 h-11" />
-                </div>
-              )}
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#FFFBEB] via-[#FEF3C7] to-[#FFEDD5] border border-orange-300/70 flex items-center justify-center shadow-md shrink-0">
+                <FireBrandIcon className="w-11 h-11" />
+              </div>
 
               <div>
                 <div className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#1C1917]">
-                  {companyDisplayName}
+                  {SYSTEM_NAME}
                 </div>
                 <div className="text-xs font-semibold text-[#C2410C] mt-0.5">
                   Recuperação Segura de Acesso

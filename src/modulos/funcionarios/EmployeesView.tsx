@@ -37,18 +37,18 @@ export const EmployeesView: React.FC = () => {
 
   // Form State
   const [name, setName] = useState('');
-  const [role, setRole] = useState('Técnico de Instalação e Manutenção');
+  const [role, setRole] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [remunerationType, setRemunerationType] = useState<EmployeeRemunerationType>('salario_comissao');
-  const [baseSalary, setBaseSalary] = useState<number>(3000);
-  const [hourlyRate, setHourlyRate] = useState<number>(35);
-  const [monthlyHoursWorked, setMonthlyHoursWorked] = useState<number>(176);
-  const [benefitsCharges, setBenefitsCharges] = useState<number>(1100);
-  const [commissionRate, setCommissionRate] = useState<number>(6);
+  const [baseSalary, setBaseSalary] = useState<number>(0);
+  const [hourlyRate, setHourlyRate] = useState<number>(0);
+  const [monthlyHoursWorked, setMonthlyHoursWorked] = useState<number>(0);
+  const [benefitsCharges, setBenefitsCharges] = useState<number>(0);
+  const [commissionRate, setCommissionRate] = useState<number>(0);
   const [assignedVehicleId, setAssignedVehicleId] = useState('');
   const [status, setStatus] = useState<'Ativo' | 'Férias' | 'Inativo'>('Ativo');
-  const [admissionDate, setAdmissionDate] = useState('2025-01-10');
+  const [admissionDate, setAdmissionDate] = useState('');
 
   const remCfg = getRemunerationConfig(remunerationType);
 
@@ -56,18 +56,18 @@ export const EmployeesView: React.FC = () => {
     setEditingId(null);
     setFormError(null);
     setName('');
-    setRole('Técnico de Instalação e Manutenção');
+    setRole('');
     setEmail('');
     setPhone('');
     setRemunerationType('salario_comissao');
-    setBaseSalary(3000);
-    setHourlyRate(35);
-    setMonthlyHoursWorked(176);
-    setBenefitsCharges(1100);
-    setCommissionRate(6);
+    setBaseSalary(0);
+    setHourlyRate(0);
+    setMonthlyHoursWorked(0);
+    setBenefitsCharges(0);
+    setCommissionRate(0);
     setAssignedVehicleId('');
     setStatus('Ativo');
-    setAdmissionDate(new Date().toISOString().split('T')[0]);
+    setAdmissionDate('');
     setIsModalOpen(true);
   };
 

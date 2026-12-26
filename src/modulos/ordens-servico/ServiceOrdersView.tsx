@@ -238,11 +238,11 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   const [signerDocument, setSignerDocument] = useState('');
 
   // New OS Form State
-  const [clientId, setClientId] = useState(clients[0]?.id || '');
+  const [clientId, setClientId] = useState(companySettings.defaultClientId || '');
   const [selectedAddressId, setSelectedAddressId] = useState('');
-  const [employeeId, setEmployeeId] = useState(employees[0]?.id || '');
-  const [vehicleId, setVehicleId] = useState(vehicles[0]?.id || '');
-  const [kmDriven, setKmDriven] = useState(40);
+  const [employeeId, setEmployeeId] = useState('');
+  const [vehicleId, setVehicleId] = useState('');
+  const [kmDriven, setKmDriven] = useState(0);
   const [description, setDescription] = useState('');
   const [forecastDate, setForecastDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [completionDate, setCompletionDate] = useState<string>('');
@@ -270,32 +270,23 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   }, [modalOSInfo]);
 
   // Equipment & Warranty
-  const [equipmentType, setEquipmentType] = useState('Reservatório Térmico Solar 600L Inox 316');
-  const [equipmentModel, setEquipmentModel] = useState('TermoMax Boiler Alta Pressão');
-  const [equipmentSerial, setEquipmentSerial] = useState('TMX-2026-9042');
-  const [equipmentYear, setEquipmentYear] = useState('2024');
-  const [warrantyPeriodDays, setWarrantyPeriodDays] = useState(365);
+  const [equipmentType, setEquipmentType] = useState('');
+  const [equipmentModel, setEquipmentModel] = useState('');
+  const [equipmentSerial, setEquipmentSerial] = useState('');
+  const [equipmentYear, setEquipmentYear] = useState('');
+  const [warrantyPeriodDays, setWarrantyPeriodDays] = useState(0);
 
   // Fees & Discount
-  const [visitFee, setVisitFee] = useState<number>(150);
+  const [visitFee, setVisitFee] = useState<number>(0);
   const [discountType, setDiscountType] = useState<'fixed' | 'percent'>('fixed');
   const [discountValue, setDiscountValue] = useState<number>(0);
 
   // Services & Parts
-  const [services, setServices] = useState<ServiceItem[]>([
-    { id: '1', name: 'Manutenção técnica e revisão periódica', hours: 4, price: 950 }
-  ]);
-  const [parts, setParts] = useState<PartItem[]>([
-    { id: '1', name: 'Válvula de Segurança e Alívio de Pressão 3/4" 3 Bar', cost: 65, price: 160, quantity: 1, unit: 'PC' }
-  ]);
+  const [services, setServices] = useState<ServiceItem[]>([]);
+  const [parts, setParts] = useState<PartItem[]>([]);
 
   // Checklist
-  const [checklists, setChecklists] = useState<ChecklistItem[]>([
-    { id: 'c1', label: 'Integridade física do reservatório / sem vazamentos', category: 'Estrutura e Tanque', status: 'ok' },
-    { id: 'c2', label: 'Isolamento térmico de poliuretano expandido', category: 'Estrutura e Tanque', status: 'ok' },
-    { id: 'c3', label: 'Tensão de alimentação da resistência e relé térmico', category: 'Elétrica e Comando', status: 'ok' },
-    { id: 'c4', label: 'Funcionamento da válvula de alívio e vácuo', category: 'Acessórios e Segurança', status: 'ok' }
-  ]);
+  const [checklists, setChecklists] = useState<ChecklistItem[]>([]);
 
   // Fotos da OS (Início: antes de começar os serviços | Entrega: local de entrega dos serviços)
   const [entryPhotos, setEntryPhotos] = useState<string[]>([]);
@@ -309,12 +300,12 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   const [payments, setPayments] = useState<PaymentSplit[]>([
     {
       id: 'p1',
-      method: 'pix',
+      method: companySettings.defaultPaymentMethod || 'pix',
       entryType: 'vista',
       dueDate: getTodayIso(),
       status: 'pendente',
-      amount: 1260,
-      netAmount: 1260
+      amount: 0,
+      netAmount: 0
     }
   ]);
   const [hasCustomPayments, setHasCustomPayments] = useState(false);
@@ -336,7 +327,7 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   const [chargingOS, setChargingOS] = useState<ServiceOrder | null>(null);
   const [pdvSuccessMessage, setPdvSuccessMessage] = useState<string | null>(null);
   const [pdvTerminal, setPdvTerminal] = useState('pdv-01');
-  const [pdvPaymentMethod, setPdvPaymentMethod] = useState<PaymentMethod>('pix');
+  const [pdvPaymentMethod, setPdvPaymentMethod] = useState<PaymentMethod>(companySettings.defaultPaymentMethod || 'pix');
   const [pdvCardBrand, setPdvCardBrand] = useState<CardBrand>('visa');
   const [pdvInstallments, setPdvInstallments] = useState<number>(1);
   const [pdvCashReceived, setPdvCashReceived] = useState<number>(0);
@@ -384,7 +375,7 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   const [catalogSearchTerm, setCatalogSearchTerm] = useState('');
   const [selectedCatalogServiceId, setSelectedCatalogServiceId] = useState('');
   const [customServiceName, setCustomServiceName] = useState('');
-  const [customServiceCategory, setCustomServiceCategory] = useState('Serviço Geral');
+  const [customServiceCategory, setCustomServiceCategory] = useState('');
   const [customServiceHours, setCustomServiceHours] = useState<number>(1);
   const [customServicePrice, setCustomServicePrice] = useState<number | ''>('');
 
@@ -396,15 +387,12 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
 
   // States for 'novo_vinculado': Criar Serviço e Checklist simultaneamente e vinculá-los
   const [newServiceName, setNewServiceName] = useState('');
-  const [newServiceCategory, setNewServiceCategory] = useState('Aquecimento Solar & Piscinas');
-  const [newServiceHours, setNewServiceHours] = useState<number>(2);
+  const [newServiceCategory, setNewServiceCategory] = useState('');
+  const [newServiceHours, setNewServiceHours] = useState<number>(1);
   const [newServicePrice, setNewServicePrice] = useState<number | ''>('');
   const [newChecklistTitle, setNewChecklistTitle] = useState('');
-  const [newChecklistEquipType, setNewChecklistEquipType] = useState('Reservatório Térmico Solar / Boiler');
-  const [newChecklistDraftItems, setNewChecklistDraftItems] = useState<{ label: string; category: ChecklistItem['category'] }[]>([
-    { label: 'Condição das conexões hidráulicas e sem vazamentos', category: 'Hidráulica e Pressão' },
-    { label: 'Teste de isolamento elétrico e fiação', category: 'Elétrica e Comando' }
-  ]);
+  const [newChecklistEquipType, setNewChecklistEquipType] = useState('');
+  const [newChecklistDraftItems, setNewChecklistDraftItems] = useState<{ label: string; category: ChecklistItem['category'] }[]>([]);
   const [newDraftItemText, setNewDraftItemText] = useState('');
   const [newDraftItemCat, setNewDraftItemCat] = useState<ChecklistItem['category']>('Estrutura e Tanque');
 
@@ -916,41 +904,72 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
 
   const handleOpenNewOS = () => {
     const today = getTodayIso();
+    const defClientId = companySettings.defaultClientId || '';
+    const validDefClient = defClientId && clients.some(c => c.id === defClientId) ? defClientId : '';
+    const defPayMethod: PaymentMethod = companySettings.defaultPaymentMethod || 'pix';
+
     setEditingOSId(null);
     setEditingOSCode(null);
+    setClientId(validDefClient);
+    setSelectedAddressId('');
+    setEmployeeId('');
+    setVehicleId('');
+    setKmDriven(0);
+    setDescription('');
     setStatus('orcamento_aberto');
     setContractReference('');
     setForecastDate(today);
     setCompletionDate('');
+    setEquipmentType('');
+    setEquipmentModel('');
+    setEquipmentSerial('');
+    setEquipmentYear('');
+    setWarrantyPeriodDays(0);
+    setVisitFee(0);
+    setDiscountType('fixed');
+    setDiscountValue(0);
+    setServices([]);
+    setParts([]);
+    setChecklists([]);
     setHasCustomPayments(false);
     setCalcEntryAmount('');
-    setCalcEntryMethod('dinheiro');
+    setCalcEntryMethod(defPayMethod);
     setCalcEntryDate(today);
     setCalcEntryPaid(true);
     setCalcInstallmentMethod('cartao_credito');
     setCalcCardBrand('visa');
-    setCalcInstallments(3);
+    setCalcInstallments(1);
     setCalcFirstDueDate(today);
     setCalcIntervalDays(30);
     setPayments([
       buildPaymentSplitWithFees({
         id: `pay-${Date.now()}`,
-        method: 'pix',
+        method: defPayMethod,
         entryType: 'vista',
         dueDate: today,
         status: 'pendente',
-        amount: modalGrandTotal
+        amount: 0
       })
     ]);
+    setCatalogSearchTerm('');
+    setSelectedCatalogServiceId('');
+    setCustomServiceName('');
+    setCustomServiceCategory('');
+    setCustomServiceHours(1);
+    setCustomServicePrice('');
     setPartSearchTerm('');
     setSelectedProductId('');
     setSelectedPartQty(1);
     setPartFeedback(null);
+    setNewServiceName('');
+    setNewServiceCategory('');
+    setNewServiceHours(1);
+    setNewServicePrice('');
+    setNewChecklistTitle('');
+    setNewChecklistEquipType('');
+    setNewChecklistDraftItems([]);
     setEntryPhotos([]);
     setExitPhotos([]);
-    if (!clientId && clients[0]?.id) {
-      setClientId(clients[0].id);
-    }
     setIsNewModalOpen(true);
   };
 
@@ -1467,7 +1486,8 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     setPdvReceiptNotes('');
     const pendingSplits = (os.payments || []).filter(p => p.status !== 'pago');
     const firstPending = pendingSplits[0] || os.payments?.[0];
-    setPdvPaymentMethod(firstPending?.method || os.paymentMethod || 'pix');
+    const defPayMethod: PaymentMethod = companySettings.defaultPaymentMethod || 'pix';
+    setPdvPaymentMethod(firstPending?.method || os.paymentMethod || defPayMethod);
     setPdvCardBrand(firstPending?.cardBrand || 'visa');
     setPdvInstallments(firstPending?.installments || 1);
     setPdvAuthCode('');
@@ -1489,7 +1509,7 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     } else {
       setIsMultiSplit(false);
       setPdvSplits([
-        { id: 'split-1', method: firstPending?.method || 'pix', amount: remaining, netAmount: remaining }
+        { id: 'split-1', method: firstPending?.method || defPayMethod, amount: remaining, netAmount: remaining }
       ]);
     }
   };

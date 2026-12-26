@@ -147,7 +147,7 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
   // Open / Close / Supply / Bleed Modals
   const [isOpenSessionModalOpen, setIsOpenSessionModalOpen] = useState(false);
   const [openTerminal, setOpenTerminal] = useState(TERMINALS[0]);
-  const [openBalanceInput, setOpenBalanceInput] = useState('200');
+  const [openBalanceInput, setOpenBalanceInput] = useState('');
   const [openNotes, setOpenNotes] = useState('');
 
   const [isCloseSessionModalOpen, setIsCloseSessionModalOpen] = useState(false);
@@ -166,7 +166,7 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
   const [selectedSplitId, setSelectedSplitId] = useState<string | null>(null);
   const [checkoutNotes, setCheckoutNotes] = useState('');
   const [isMultiSplit, setIsMultiSplit] = useState(false);
-  const [payMethod, setPayMethod] = useState<PaymentMethod>('pix');
+  const [payMethod, setPayMethod] = useState<PaymentMethod>(companySettings.defaultPaymentMethod || 'pix');
   const [cardBrand, setCardBrand] = useState<CardBrand>('visa');
   const [installments, setInstallments] = useState(1);
   const [cashReceived, setCashReceived] = useState('');
@@ -181,14 +181,26 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
   const [posSearch, setPosSearch] = useState('');
   const [posClientSearch, setPosClientSearch] = useState('');
   const [posPriceType, setPosPriceType] = useState<'varejo' | 'atacado'>('varejo');
-  const [posClientId, setPosClientId] = useState('');
-  const [posEmployeeId, setPosEmployeeId] = useState(employees[0]?.id || '');
+  const [posClientId, setPosClientId] = useState(companySettings.defaultClientId || '');
+  const [posEmployeeId, setPosEmployeeId] = useState('');
   const [posDiscountType, setPosDiscountType] = useState<'fixed' | 'percent'>('fixed');
   const [posDiscountValue, setPosDiscountValue] = useState(0);
   const [posCart, setPosCart] = useState<{ product: Product; quantity: number; unitPrice: number }[]>([]);
   const [posFeedback, setPosFeedback] = useState<string | null>(null);
   const [posClientSuccess, setPosClientSuccess] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (companySettings.defaultClientId) {
+      setPosClientId(prev => prev || companySettings.defaultClientId || '');
+    }
+  }, [companySettings.defaultClientId]);
+
+  useEffect(() => {
+    if (!checkoutTarget && companySettings.defaultPaymentMethod) {
+      setPayMethod(companySettings.defaultPaymentMethod);
+    }
+  }, [companySettings.defaultPaymentMethod, checkoutTarget]);
 
   // Quick Client Registration Modal State (Atalho no PDV)
   const [isNewClientModalOpen, setIsNewClientModalOpen] = useState(false);
@@ -204,7 +216,7 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
   const [ncNumber, setNcNumber] = useState('');
   const [ncNeighborhood, setNcNeighborhood] = useState('');
   const [ncCity, setNcCity] = useState('');
-  const [ncState, setNcState] = useState('SP');
+  const [ncState, setNcState] = useState('');
   const [ncNotes, setNcNotes] = useState('');
   const [ncLookupLoading, setNcLookupLoading] = useState(false);
   const [ncMessage, setNcMessage] = useState<string | null>(null);
@@ -226,7 +238,7 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
     setNcNumber('');
     setNcNeighborhood('');
     setNcCity('');
-    setNcState('SP');
+    setNcState('');
     setNcNotes('');
     setNcMessage(null);
     setIsNewClientModalOpen(true);
@@ -559,7 +571,7 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
     setPayMode('full');
     setSelectedSplitId(firstPlanned?.id || null);
     setPartialAmountInput(target.total.toFixed(2));
-    const initMethod: PaymentMethod = firstPlanned?.method || 'pix';
+    const initMethod: PaymentMethod = firstPlanned?.method || companySettings.defaultPaymentMethod || 'pix';
     const initBrand: CardBrand = firstPlanned?.cardBrand || 'visa';
     const initInst = firstPlanned?.installments || 1;
     setPayMethod(initMethod);
@@ -856,8 +868,8 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
 
     const createdSale = addDirectSale({
       clientId: client?.id,
-      clientName: client?.name || 'Consumidor Balcão PDV',
-      employeeId: posEmployeeId || employees[0]?.id || '',
+      clientName: client?.name || companySettings.defaultClientName?.trim() || 'Consumidor Balcão PDV',
+      employeeId: posEmployeeId || '',
       date: new Date().toISOString().split('T')[0],
       priceType: finalPriceType,
       items: posCart.map((c, idx) => ({
@@ -873,7 +885,7 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
       discountValue: Number(posDiscountValue) || 0,
       calculatedDiscount: posCalculatedDiscount,
       total: posGrandTotal,
-      paymentMethod: 'pix',
+      paymentMethod: companySettings.defaultPaymentMethod || 'pix',
       payments: [],
       paymentStatus: 'pendente',
       pdvTerminal: activeCashSession?.terminalName || TERMINALS[0],
@@ -882,6 +894,7 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
 
     setPosCart([]);
     setPosDiscountValue(0);
+    setPosClientId(companySettings.defaultClientId || '');
 
     if (mode === 'settle_now') {
       openCheckoutForTarget({

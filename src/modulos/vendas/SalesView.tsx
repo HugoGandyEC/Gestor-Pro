@@ -102,11 +102,11 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
   const [deleteAuthError, setDeleteAuthError] = useState<string | null>(null);
   const [salesActionToast, setSalesActionToast] = useState<string | null>(null);
 
-  const [clientId, setClientId] = useState('');
+  const [clientId, setClientId] = useState(companySettings.defaultClientId || '');
   const [clientSearch, setClientSearch] = useState('');
   const [itemSearch, setItemSearch] = useState('');
   const [quickAddQty, setQuickAddQty] = useState<number>(1);
-  const [employeeId, setEmployeeId] = useState(employees[3]?.id || employees[0]?.id || '');
+  const [employeeId, setEmployeeId] = useState('');
   const [priceType, setPriceType] = useState<'varejo' | 'atacado'>('varejo');
   const [discountType, setDiscountType] = useState<'fixed' | 'percent'>('fixed');
   const [discountValue, setDiscountValue] = useState<number>(0);
@@ -136,7 +136,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
 
   const [items, setItems] = useState<SaleItem[]>([]);
   const [payments, setPayments] = useState<PaymentSplit[]>([
-    { id: 'p1', method: 'pix', amount: 0, netAmount: 0 }
+    { id: 'p1', method: companySettings.defaultPaymentMethod || 'pix', amount: 0, netAmount: 0 }
   ]);
 
   const showToast = (msg: string) => {
@@ -334,18 +334,22 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
   };
 
   const resetSaleDraftFields = () => {
+    const defClientId = companySettings.defaultClientId || '';
+    const defClient = defClientId ? clients.find(c => c.id === defClientId) : undefined;
+    const defPaymentMethod: PaymentMethod = companySettings.defaultPaymentMethod || 'pix';
     setEditingSale(null);
-    setClientId('');
+    setClientId(defClient ? defClient.id : '');
     setClientSearch('');
     setItemSearch('');
     setQuickAddQty(1);
-    setPriceType('varejo');
+    setEmployeeId('');
+    setPriceType(defClient?.customerType === 'atacado' ? 'atacado' : 'varejo');
     setDiscountType('fixed');
     setDiscountValue(0);
     setModalTerminal(TERMINALS[0]);
     setSaleError(null);
     setItems([]);
-    setPayments([enrichSplit({ id: `p-${Date.now()}`, method: 'pix', amount: 0, netAmount: 0 })]);
+    setPayments([enrichSplit({ id: `p-${Date.now()}`, method: defPaymentMethod, amount: 0, netAmount: 0 })]);
   };
 
   const handleOpenNewSaleModal = () => {
@@ -631,10 +635,13 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
     let savedSaleCode = '';
     let saleObjForSettle: DirectSale | undefined;
 
+    const fallbackClientName = companySettings.defaultClientName?.trim() || 'Venda Balcão Avulsa';
+    const fallbackPaymentMethod: PaymentMethod = companySettings.defaultPaymentMethod || 'pix';
+
     if (editingSale) {
       updateDirectSale(editingSale.id, {
         clientId: client?.id,
-        clientName: client?.name || 'Venda Balcão Avulsa',
+        clientName: client?.name || fallbackClientName,
         employeeId,
         priceType: finalPriceType,
         items: validItems,
@@ -642,7 +649,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
         discountValue: Number(discountValue),
         calculatedDiscount: modalDiscount,
         total: modalTotal,
-        paymentMethod: enrichedPayments[0]?.method || 'pix',
+        paymentMethod: enrichedPayments[0]?.method || fallbackPaymentMethod,
         payments: enrichedPayments,
         pdvTerminal: targetTerminal,
         sentToPdvAt: nowIso
@@ -652,7 +659,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
       saleObjForSettle = {
         ...editingSale,
         clientId: client?.id,
-        clientName: client?.name || 'Venda Balcão Avulsa',
+        clientName: client?.name || fallbackClientName,
         employeeId,
         priceType: finalPriceType,
         items: validItems,
@@ -660,7 +667,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
         discountValue: Number(discountValue),
         calculatedDiscount: modalDiscount,
         total: modalTotal,
-        paymentMethod: enrichedPayments[0]?.method || 'pix',
+        paymentMethod: enrichedPayments[0]?.method || fallbackPaymentMethod,
         payments: enrichedPayments,
         pdvTerminal: targetTerminal,
         sentToPdvAt: nowIso
@@ -668,7 +675,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
     } else {
       const createdSale = addDirectSale({
         clientId: client?.id,
-        clientName: client?.name || 'Venda Balcão Avulsa',
+        clientName: client?.name || fallbackClientName,
         employeeId,
         date: nowIso.split('T')[0],
         priceType: finalPriceType,
@@ -677,7 +684,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
         discountValue: Number(discountValue),
         calculatedDiscount: modalDiscount,
         total: modalTotal,
-        paymentMethod: enrichedPayments[0]?.method || 'pix',
+        paymentMethod: enrichedPayments[0]?.method || fallbackPaymentMethod,
         payments: enrichedPayments,
         paymentStatus: 'pendente',
         pdvTerminal: targetTerminal,
@@ -691,7 +698,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
     if (mode === 'settle_now' && saleObjForSettle) {
       settleSaleInPdv(savedSaleId, {
         payments: enrichedPayments,
-        paymentMethod: enrichedPayments[0]?.method || 'pix',
+        paymentMethod: enrichedPayments[0]?.method || fallbackPaymentMethod,
         terminalName: targetTerminal,
         saleOverride: saleObjForSettle,
         paidAmount: modalTotal

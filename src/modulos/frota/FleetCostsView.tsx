@@ -27,7 +27,8 @@ export const FleetCostsView: React.FC = () => {
     addVehicleExpense, 
     deleteVehicleExpense,
     addVehicle,
-    selectedMonthYear 
+    selectedMonthYear,
+    companySettings
   } = useApp();
 
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
@@ -38,8 +39,8 @@ export const FleetCostsView: React.FC = () => {
   const { showTooltip, hideTooltip, tooltipElement } = useRowHoverTooltip();
 
   // New Expense Form State
-  const [vehicleId, setVehicleId] = useState(vehicles[0]?.id || '');
-  const [employeeId, setEmployeeId] = useState(employees[0]?.id || '');
+  const [vehicleId, setVehicleId] = useState('');
+  const [employeeId, setEmployeeId] = useState('');
   const [category, setCategory] = useState<VehicleMaintenance['category']>('combustivel');
   const [description, setDescription] = useState('');
   const [cost, setCost] = useState<number>(0);
@@ -47,7 +48,7 @@ export const FleetCostsView: React.FC = () => {
   const [kmAtService, setKmAtService] = useState<number>(0);
   const [litersFuel, setLitersFuel] = useState<number>(0);
   const [workshopOrSupplier, setWorkshopOrSupplier] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cartao_debito');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(companySettings.defaultPaymentMethod || 'pix');
 
   // New Vehicle Form State
   const [model, setModel] = useState('');
@@ -55,7 +56,7 @@ export const FleetCostsView: React.FC = () => {
   const [year, setYear] = useState(() => new Date().getFullYear());
   const [currentKm, setCurrentKm] = useState(0);
   const [assignedEmployeeId, setAssignedEmployeeId] = useState('');
-  const [nextOilChangeKm, setNextOilChangeKm] = useState(10000);
+  const [nextOilChangeKm, setNextOilChangeKm] = useState(0);
   const [annualIpvaValue, setAnnualIpvaValue] = useState(0);
   const [annualInsuranceValue, setAnnualInsuranceValue] = useState(0);
 

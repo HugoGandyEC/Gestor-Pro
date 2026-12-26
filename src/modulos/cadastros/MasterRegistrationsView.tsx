@@ -167,24 +167,24 @@ export const MasterRegistrationsView: React.FC = () => {
     email: '',
     phone: '',
     contactPerson: '',
-    cep: '01001-000',
-    street: 'Rua Principal',
-    number: '100',
-    city: 'São Paulo',
-    state: 'SP'
+    cep: '',
+    street: '',
+    number: '',
+    city: '',
+    state: ''
   });
 
   // Product form state
   const [productForm, setProductForm] = useState({
     name: '',
     sku: '',
-    category: 'Reservatórios Térmicos',
-    ncm: '8419.19.10',
+    category: '',
+    ncm: '',
     costPrice: 0,
     retailPrice: 0,
     wholesalePrice: 0,
-    currentStock: 10,
-    minStock: 2,
+    currentStock: 0,
+    minStock: 0,
     unit: 'UN',
     photos: [] as string[]
   });
@@ -192,18 +192,18 @@ export const MasterRegistrationsView: React.FC = () => {
   // Employee form state
   const [employeeForm, setEmployeeForm] = useState({
     name: '',
-    role: 'Técnico Hidráulico Sênior',
+    role: '',
     remunerationType: 'salario' as EmployeeRemunerationType,
-    baseSalary: 3800,
-    hourlyRate: 35,
-    monthlyHoursWorked: 160,
-    benefitsAndCharges: 1900,
-    commissionRate: 5,
+    baseSalary: 0,
+    hourlyRate: 0,
+    monthlyHoursWorked: 0,
+    benefitsAndCharges: 0,
+    commissionRate: 0,
     assignedVehicleId: '',
     phone: '',
     email: '',
     status: 'Ativo' as Employee['status'],
-    admissionDate: new Date().toISOString().split('T')[0]
+    admissionDate: ''
   });
 
   // Vehicle form state
@@ -211,10 +211,10 @@ export const MasterRegistrationsView: React.FC = () => {
     plate: '',
     model: '',
     brand: '',
-    year: 2023,
-    currentKm: 45000,
-    annualIpvaValue: 1800,
-    annualInsuranceValue: 2400,
+    year: new Date().getFullYear(),
+    currentKm: 0,
+    annualIpvaValue: 0,
+    annualInsuranceValue: 0,
     assignedEmployeeId: ''
   });
 
@@ -222,10 +222,10 @@ export const MasterRegistrationsView: React.FC = () => {
   const [serviceForm, setServiceForm] = useState({
     code: '',
     name: '',
-    category: 'Manutenção Preventiva',
-    defaultHours: 2,
-    standardPrice: 350,
-    minPrice: 280
+    category: '',
+    defaultHours: 0,
+    standardPrice: 0,
+    minPrice: 0
   });
 
   // Checklist form state
@@ -344,7 +344,7 @@ export const MasterRegistrationsView: React.FC = () => {
                 setEditingSupplier(null);
                 setSupplierForm({
                   name: '', tradeName: '', cnpj: '', email: '', phone: '', contactPerson: '',
-                  cep: '01001-000', street: 'Rua Principal', number: '100', city: '', state: ''
+                  cep: '', street: '', number: '', city: '', state: ''
                 });
                 setIsSupplierModalOpen(true);
               }}
@@ -358,8 +358,8 @@ export const MasterRegistrationsView: React.FC = () => {
               onClick={() => {
                 setEditingProduct(null);
                 setProductForm({
-                  name: '', sku: `PRD-${Date.now().toString().slice(-4)}`, category: 'Tanques & Reservatórios',
-                  ncm: '8419.19.10', costPrice: 0, retailPrice: 0, wholesalePrice: 0, currentStock: 10, minStock: 2, unit: 'UN',
+                  name: '', sku: '', category: '',
+                  ncm: '', costPrice: 0, retailPrice: 0, wholesalePrice: 0, currentStock: 0, minStock: 0, unit: 'UN',
                   photos: []
                 });
                 setIsProductModalOpen(true);
@@ -374,10 +374,10 @@ export const MasterRegistrationsView: React.FC = () => {
               onClick={() => {
                 setEditingEmployee(null);
                 setEmployeeForm({
-                  name: '', role: 'Técnico Especialista', remunerationType: 'salario',
-                  baseSalary: 3800, hourlyRate: 35, monthlyHoursWorked: 160, benefitsAndCharges: 1900,
-                  commissionRate: 5, assignedVehicleId: '', phone: '', email: '', status: 'Ativo',
-                  admissionDate: new Date().toISOString().split('T')[0]
+                  name: '', role: '', remunerationType: 'salario',
+                  baseSalary: 0, hourlyRate: 0, monthlyHoursWorked: 0, benefitsAndCharges: 0,
+                  commissionRate: 0, assignedVehicleId: '', phone: '', email: '', status: 'Ativo',
+                  admissionDate: ''
                 });
                 setIsEmployeeModalOpen(true);
               }}
@@ -391,8 +391,8 @@ export const MasterRegistrationsView: React.FC = () => {
               onClick={() => {
                 setEditingVehicle(null);
                 setVehicleForm({
-                  plate: '', model: '', brand: '', year: 2024, currentKm: 10000,
-                  annualIpvaValue: 1800, annualInsuranceValue: 2400, assignedEmployeeId: ''
+                  plate: '', model: '', brand: '', year: new Date().getFullYear(), currentKm: 0,
+                  annualIpvaValue: 0, annualInsuranceValue: 0, assignedEmployeeId: ''
                 });
                 setIsVehicleModalOpen(true);
               }}
@@ -406,8 +406,8 @@ export const MasterRegistrationsView: React.FC = () => {
               onClick={() => {
                 setEditingService(null);
                 setServiceForm({
-                  code: `SRV-${String(serviceCatalog.length + 1).padStart(2, '0')}`,
-                  name: '', category: 'Mão de Obra Técnica', defaultHours: 2, standardPrice: 300, minPrice: 250
+                  code: '',
+                  name: '', category: '', defaultHours: 0, standardPrice: 0, minPrice: 0
                 });
                 setIsServiceModalOpen(true);
               }}
@@ -421,13 +421,11 @@ export const MasterRegistrationsView: React.FC = () => {
               onClick={() => {
                 setEditingChecklist(null);
                 setChecklistForm({
-                  title: '', 
-                  equipmentType: 'Aquecedor / Boiler',
+                  title: '',
+                  equipmentType: '',
                   serviceIds: [],
                   items: [
-                    { id: '1', label: 'Vistoria visual do equipamento', category: 'Estrutura e Tanque', required: true },
-                    { id: '2', label: 'Teste de pressão e estanqueidade', category: 'Hidráulica e Pressão', required: true },
-                    { id: '3', label: 'Checagem final e limpeza da área', category: 'Acessórios e Segurança', required: true }
+                    { id: '1', label: '', category: 'Estrutura e Tanque', required: true }
                   ]
                 });
                 setIsChecklistModalOpen(true);
@@ -895,9 +893,9 @@ export const MasterRegistrationsView: React.FC = () => {
                                 email: supplier.email || '',
                                 phone: supplier.phone || '',
                                 contactPerson: supplier.contactPerson || '',
-                                cep: supplier.cep || '01001-000',
-                                street: supplier.street || 'Rua Principal',
-                                number: supplier.number || '100',
+                                cep: supplier.cep || '',
+                                street: supplier.street || '',
+                                number: supplier.number || '',
                                 city: supplier.city || '',
                                 state: supplier.state || ''
                               });
@@ -963,9 +961,9 @@ export const MasterRegistrationsView: React.FC = () => {
                         email: supplier.email || '',
                         phone: supplier.phone || '',
                         contactPerson: supplier.contactPerson || '',
-                        cep: supplier.cep || '01001-000',
-                        street: supplier.street || 'Rua Principal',
-                        number: supplier.number || '100',
+                        cep: supplier.cep || '',
+                        street: supplier.street || '',
+                        number: supplier.number || '',
                         city: supplier.city || '',
                         state: supplier.state || ''
                       });
@@ -3280,9 +3278,9 @@ export const MasterRegistrationsView: React.FC = () => {
                         email: s.email || '',
                         phone: s.phone || '',
                         contactPerson: s.contactPerson || '',
-                        cep: s.cep || '01001-000',
-                        street: s.street || 'Rua Principal',
-                        number: s.number || '100',
+                        cep: s.cep || '',
+                        street: s.street || '',
+                        number: s.number || '',
                         city: s.city || '',
                         state: s.state || ''
                       });

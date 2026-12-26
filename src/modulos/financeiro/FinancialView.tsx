@@ -54,7 +54,8 @@ export const FinancialView: React.FC = () => {
     settleServiceOrderInPdv,
     getReceiptsForSource,
     getPaidAmountForSource,
-    openReceiptModal
+    openReceiptModal,
+    companySettings
   } = useApp();
 
   const [activeSubTab, setActiveSubTab] = useState<'dre' | 'receber' | 'pagar'>('dre');
@@ -64,7 +65,7 @@ export const FinancialView: React.FC = () => {
   // Modal de Lançamento Financeiro de OS (Entrada / Parcial / Quitação)
   const [receivingOsModal, setReceivingOsModal] = useState<ServiceOrder | null>(null);
   const [osPayAmount, setOsPayAmount] = useState<number>(0);
-  const [osPayMethod, setOsPayMethod] = useState<PaymentMethod>('pix');
+  const [osPayMethod, setOsPayMethod] = useState<PaymentMethod>(companySettings.defaultPaymentMethod || 'pix');
   const [osPayNotes, setOsPayNotes] = useState<string>('');
 
   const handleOpenOsPaymentModal = (orderId: string) => {
@@ -73,7 +74,7 @@ export const FinancialView: React.FC = () => {
     const fin = calculateServiceOrderFinancials(targetOs, getPaidAmountForSource('os', targetOs.id));
     setReceivingOsModal(targetOs);
     setOsPayAmount(fin.remainingBalance > 0 ? fin.remainingBalance : fin.grandTotal);
-    setOsPayMethod(targetOs.paymentMethod || 'pix');
+    setOsPayMethod(targetOs.paymentMethod || companySettings.defaultPaymentMethod || 'pix');
     setOsPayNotes('');
   };
 

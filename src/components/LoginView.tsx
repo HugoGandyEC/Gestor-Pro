@@ -58,27 +58,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ onOpenPasswordRecovery }) 
 
       <div className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-5 sm:px-8 lg:px-10 py-8 sm:py-12 flex items-center">
         <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          {/* Lado Esquerdo: Chama Oficial FIRE GESTÃO / Logo da Empresa + Apresentação */}
+          {/* Lado Esquerdo: Logo Oficial do Sistema FIRE GESTÃO + Apresentação */}
           <div className="lg:col-span-6 flex flex-col items-center lg:items-start text-center lg:text-left space-y-6">
             <div className="flex flex-col sm:flex-row items-center gap-4">
-              {companySettings.logoUrl ? (
-                <div className="p-3.5 rounded-2xl bg-white border border-orange-200/80 shadow-lg shadow-orange-500/10 shrink-0">
-                  <img
-                    src={companySettings.logoUrl}
-                    alt={companyDisplayName}
-                    referrerPolicy="no-referrer"
-                    className="h-16 sm:h-20 max-w-[200px] object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-[#FFFBEB] via-[#FEF3C7] to-[#FFEDD5] border border-orange-300/70 flex items-center justify-center shadow-lg shadow-orange-500/15 shrink-0">
-                  <FireBrandIcon className="w-14 h-14 drop-shadow-xs" />
-                </div>
-              )}
+              <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-[#FFFBEB] via-[#FEF3C7] to-[#FFEDD5] border border-orange-300/70 flex items-center justify-center shadow-lg shadow-orange-500/15 shrink-0">
+                <FireBrandIcon className="w-14 h-14 drop-shadow-xs" />
+              </div>
 
               <div>
                 <div className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#1C1917]">
-                  {companyDisplayName}
+                  {SYSTEM_NAME}
                 </div>
                 <div className="text-xs sm:text-sm font-semibold text-[#C2410C] mt-0.5">
                   Ordens de Serviço · PDV · Vendas · Financeiro

@@ -38,12 +38,13 @@ import {
   Send,
   Server,
   Copy,
-  UserCog
+  UserCog,
+  UserCheck
 } from 'lucide-react';
 import { useApp, formatBRL } from '../../context/AppContext';
 import { UsersManagementPanel } from '../../components/UsersManagementPanel';
 import { AiSettingsTab } from './AiSettingsTab';
-import { CardBrand, CardMachineRate, CompanySettings, UserRole, SequenceSettings, WarrantyPolicy, SelectiveBackupImportOptions } from '../../types';
+import { CardBrand, CardMachineRate, CompanySettings, PaymentMethod, UserRole, SequenceSettings, WarrantyPolicy, SelectiveBackupImportOptions } from '../../types';
 import { 
   defaultWhatsAppTemplates, 
   renderWhatsAppTemplate, 
@@ -127,6 +128,10 @@ export const SystemSettingsView: React.FC = () => {
   const [auditRoleFilter, setAuditRoleFilter] = useState<string>('todos');
   const [formData, setFormData] = useState<CompanySettings>({ ...companySettings });
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    setFormData({ ...companySettings });
+  }, [companySettings]);
 
   React.useEffect(() => {
     const sync = () => setModulosEstado(getEstadoModulos());
@@ -987,6 +992,103 @@ export const SystemSettingsView: React.FC = () => {
                   onChange={(e) => setFormData({ ...formData, state: e.target.value.toUpperCase() })}
                   className="w-1/4 px-3 py-2 border border-slate-200 rounded-lg text-xs font-mono text-center font-bold"
                 />
+              </div>
+            </div>
+          </div>
+
+          {/* PADRÕES OPERACIONAIS DO SISTEMA: CLIENTE PADRÃO E FORMA DE PAGAMENTO PADRÃO */}
+          <div className="p-4 sm:p-5 rounded-xl border border-indigo-200/80 bg-indigo-50/40 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <UserCheck className="w-4 h-4 text-indigo-600 shrink-0" />
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900">
+                    Padrões do Sistema · Cliente Padrão & Forma de Pagamento Padrão
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    Defina o cliente e a forma de pagamento sugeridos automaticamente no PDV, Vendas, Ordens de Serviço e Financeiro. Deixe o cliente em branco para abrir as telas sempre limpas.
+                  </p>
+                </div>
+              </div>
+              {(formData.defaultClientId || formData.defaultClientName) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFormData({
+                      ...formData,
+                      defaultClientId: '',
+                      defaultClientName: '',
+                    })
+                  }
+                  className="text-[11px] font-semibold text-rose-600 hover:text-rose-800 hover:underline self-start sm:self-center cursor-pointer"
+                >
+                  Limpar cliente padrão
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Cliente Padrão Cadastrado
+                </label>
+                <select
+                  value={formData.defaultClientId || ''}
+                  onChange={(e) => {
+                    const selectedId = e.target.value;
+                    const found = clients.find((c) => c.id === selectedId);
+                    setFormData({
+                      ...formData,
+                      defaultClientId: selectedId,
+                      defaultClientName: found ? found.name : formData.defaultClientName || '',
+                    });
+                  }}
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                >
+                  <option value="">Nenhum (abrir telas com cliente limpo)</option>
+                  {clients.map((cli) => (
+                    <option key={cli.id} value={cli.id}>
+                      {cli.name}
+                      {cli.document ? ` — ${cli.document}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Nome do Cliente Padrão / Balcão (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={formData.defaultClientName || ''}
+                  onChange={(e) => setFormData({ ...formData, defaultClientName: e.target.value })}
+                  placeholder="Ex: Consumidor Final"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Forma de Pagamento Padrão
+                </label>
+                <select
+                  value={formData.defaultPaymentMethod || 'pix'}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      defaultPaymentMethod: e.target.value as PaymentMethod,
+                    })
+                  }
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs"
+                >
+                  <option value="pix">PIX</option>
+                  <option value="dinheiro">Dinheiro</option>
+                  <option value="cartao_credito">Cartão de Crédito</option>
+                  <option value="cartao_debito">Cartão de Débito</option>
+                  <option value="boleto">Boleto Bancário</option>
+                  <option value="faturado_30d">Faturado 30d</option>
+                </select>
               </div>
             </div>
           </div>
