@@ -285,13 +285,11 @@ export function createMysqlApiRouter(): Router {
         );
       }
 
-      const hasServerRecoveryKey = Boolean((process.env.PASSWORD_RECOVERY_KEY || '').trim());
       res.json({
         success: true,
         expiresInMinutes: 15,
-        hasServerRecoveryKey,
         message:
-          'Se o usuário ou e-mail informado estiver ativo, um código de 6 dígitos válido por 15 minutos foi gerado no servidor (verifique os logs do PM2 na VPS ou utilize a Chave de Recuperação do servidor).'
+          'Se o usuário ou e-mail informado estiver ativo, um código de verificação de 6 dígitos válido por 15 minutos foi gerado. Solicite o código ao administrador do sistema para concluir a redefinição.'
       });
     } catch (err) {
       handleDbError(res, err, 'Erro ao iniciar recuperação de senha.');

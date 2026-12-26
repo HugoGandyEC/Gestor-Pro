@@ -9,7 +9,6 @@ import {
   KeyRound,
   Lock,
   ShieldCheck,
-  Terminal,
   User
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -22,7 +21,6 @@ interface PasswordRecoveryViewProps {
   onBackToLogin: () => void;
 }
 
-type RecoveryMethod = 'code' | 'server_key';
 type RecoveryStep = 'request' | 'reset' | 'done';
 
 export const PasswordRecoveryView: React.FC<PasswordRecoveryViewProps> = ({
@@ -31,11 +29,9 @@ export const PasswordRecoveryView: React.FC<PasswordRecoveryViewProps> = ({
 }) => {
   const { companySettings, authUsers, updateAuthUser } = useApp();
 
-  const [method, setMethod] = useState<RecoveryMethod>('code');
   const [step, setStep] = useState<RecoveryStep>('request');
   const [identifier, setIdentifier] = useState(initialIdentifier);
   const [code, setCode] = useState('');
-  const [recoveryKey, setRecoveryKey] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -48,8 +44,6 @@ export const PasswordRecoveryView: React.FC<PasswordRecoveryViewProps> = ({
 
   const companyDisplayName =
     companySettings.tradeName || companySettings.companyName || SYSTEM_NAME;
-
-  const isLocalPreviewMode = !apiConfig.isConfigured;
 
   const handleRequestCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -119,12 +113,8 @@ export const PasswordRecoveryView: React.FC<PasswordRecoveryViewProps> = ({
       setErrorMessage('A confirmação de senha não confere com a nova senha digitada.');
       return;
     }
-    if (method === 'code' && !code.trim()) {
-      setErrorMessage('Informe o código de 6 dígitos gerado pelo servidor.');
-      return;
-    }
-    if (method === 'server_key' && !recoveryKey.trim()) {
-      setErrorMessage('Informe a chave PASSWORD_RECOVERY_KEY configurada no arquivo .env da VPS.');
+    if (!code.trim()) {
+      setErrorMessage('Informe o código de verificação de 6 dígitos.');
       return;
     }
 
@@ -133,14 +123,13 @@ export const PasswordRecoveryView: React.FC<PasswordRecoveryViewProps> = ({
       if (apiConfig.isConfigured) {
         const res = await erpApi.auth.resetPassword({
           identifier: cleanId,
-          code: method === 'code' ? code.trim() : undefined,
-          recoveryKey: method === 'server_key' ? recoveryKey.trim() : undefined,
+          code: code.trim(),
           newPassword
         });
         setStatusMessage(res.message);
         setStep('done');
       } else {
-        if (method === 'code' && (!localPreviewCode || code.trim() !== localPreviewCode)) {
+        if (!localPreviewCode || code.trim() !== localPreviewCode) {
           setErrorMessage('Código temporário inválido. Solicite um novo código e tente novamente.');
           setIsSubmitting(false);
           return;
@@ -217,22 +206,6 @@ export const PasswordRecoveryView: React.FC<PasswordRecoveryViewProps> = ({
                 O código temporário expira em 15 minutos, tem uso único e todas as sessões anteriores são encerradas automaticamente após a troca da senha.
               </p>
             </div>
-
-            <div className="w-full max-w-md bg-white/80 border border-orange-200/80 rounded-2xl p-4 text-left space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#9A3412]">
-                <Terminal className="w-4 h-4 shrink-0" />
-                Como visualizar o código na VPS
-              </div>
-              <p className="text-xs text-[#57534E] leading-relaxed">
-                Após solicitar o código de 6 dígitos, o administrador do servidor pode consultá-lo com segurança executando no terminal:
-              </p>
-              <code className="block text-[11px] font-mono bg-[#1C1917] text-amber-300 px-3 py-2 rounded-lg overflow-x-auto">
-                pm2 logs fire-gestao --lines 20 --nostream
-              </code>
-              <p className="text-[11px] text-[#78716C]">
-                Opcionalmente, utilize a opção <strong>Chave do Servidor (.env)</strong> se a variável <code className="font-mono">PASSWORD_RECOVERY_KEY</code> estiver configurada.
-              </p>
-            </div>
           </div>
 
           {/* Coluna Direita: Cartão de Recuperação */}
@@ -272,48 +245,13 @@ export const PasswordRecoveryView: React.FC<PasswordRecoveryViewProps> = ({
                   </h2>
                   <p className="text-sm text-[#78716C] mt-1">
                     {step === 'request' &&
-                      'Informe seu usuário ou e-mail para gerar o código temporário ou use a chave do servidor.'}
+                      'Informe seu usuário ou e-mail cadastrado para gerar o código temporário de verificação.'}
                     {step === 'reset' &&
                       'Digite o código de verificação e escolha uma nova senha forte (mínimo 6 caracteres).'}
                     {step === 'done' &&
                       'Sua nova senha já está ativa. Retorne à tela de login para entrar no sistema.'}
                   </p>
                 </div>
-
-                {/* Seletor de método (exceto quando concluído) */}
-                {step !== 'done' && !isLocalPreviewMode && (
-                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-orange-50/80 border border-orange-200/70 rounded-xl mb-5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMethod('code');
-                        setErrorMessage('');
-                      }}
-                      className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        method === 'code'
-                          ? 'bg-white text-[#C2410C] shadow-xs border border-orange-200/80'
-                          : 'text-[#78716C] hover:text-[#1C1917]'
-                      }`}
-                    >
-                      Código de 6 dígitos
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMethod('server_key');
-                        setStep('reset');
-                        setErrorMessage('');
-                      }}
-                      className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        method === 'server_key'
-                          ? 'bg-white text-[#C2410C] shadow-xs border border-orange-200/80'
-                          : 'text-[#78716C] hover:text-[#1C1917]'
-                      }`}
-                    >
-                      Chave do Servidor (.env)
-                    </button>
-                  </div>
-                )}
 
                 {errorMessage && (
                   <div
@@ -344,7 +282,7 @@ export const PasswordRecoveryView: React.FC<PasswordRecoveryViewProps> = ({
                 )}
 
                 {/* ETAPA 1: Solicitar Código */}
-                {step === 'request' && method === 'code' && (
+                {step === 'request' && (
                   <form onSubmit={handleRequestCode} className="space-y-4">
                     <div>
                       <label
@@ -426,57 +364,37 @@ export const PasswordRecoveryView: React.FC<PasswordRecoveryViewProps> = ({
                       </div>
                     </div>
 
-                    {method === 'code' ? (
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <label
-                            htmlFor="reset-code"
-                            className="block text-xs font-semibold text-[#292524]"
-                          >
-                            Código de Verificação (6 dígitos)
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setStep('request');
-                              setErrorMessage('');
-                            }}
-                            className="text-[11px] font-semibold text-[#C2410C] hover:underline cursor-pointer"
-                          >
-                            Gerar novo código
-                          </button>
-                        </div>
-                        <input
-                          id="reset-code"
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={8}
-                          required
-                          value={code}
-                          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                          placeholder="000000"
-                          className="w-full px-4 py-2.5 bg-[#FFFDF9] border border-orange-200 rounded-xl text-base font-mono tracking-[0.25em] text-center font-bold text-[#1C1917] focus:outline-hidden focus:ring-2 focus:ring-orange-500/40 focus:border-orange-500"
-                        />
-                      </div>
-                    ) : (
-                      <div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
                         <label
-                          htmlFor="reset-server-key"
-                          className="block text-xs font-semibold text-[#292524] mb-1"
+                          htmlFor="reset-code"
+                          className="block text-xs font-semibold text-[#292524]"
                         >
-                          Chave de Recuperação do Servidor (PASSWORD_RECOVERY_KEY)
+                          Código de Verificação (6 dígitos)
                         </label>
-                        <input
-                          id="reset-server-key"
-                          type="password"
-                          required
-                          value={recoveryKey}
-                          onChange={(e) => setRecoveryKey(e.target.value)}
-                          placeholder="Cole o valor de PASSWORD_RECOVERY_KEY do .env"
-                          className="w-full px-3.5 py-2.5 bg-[#FFFDF9] border border-orange-200 rounded-xl text-sm font-mono text-[#1C1917] focus:outline-hidden focus:ring-2 focus:ring-orange-500/40 focus:border-orange-500"
-                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStep('request');
+                            setErrorMessage('');
+                          }}
+                          className="text-[11px] font-semibold text-[#C2410C] hover:underline cursor-pointer"
+                        >
+                          Gerar novo código
+                        </button>
                       </div>
-                    )}
+                      <input
+                        id="reset-code"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={8}
+                        required
+                        value={code}
+                        onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="000000"
+                        className="w-full px-4 py-2.5 bg-[#FFFDF9] border border-orange-200 rounded-xl text-base font-mono tracking-[0.25em] text-center font-bold text-[#1C1917] focus:outline-hidden focus:ring-2 focus:ring-orange-500/40 focus:border-orange-500"
+                      />
+                    </div>
 
                     <div>
                       <label
