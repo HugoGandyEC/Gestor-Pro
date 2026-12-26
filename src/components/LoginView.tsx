@@ -12,7 +12,11 @@ import { useApp } from '../context/AppContext';
 import { SYSTEM_VERSION, SYSTEM_BUILD, SYSTEM_AUTHOR, SYSTEM_NAME } from '../constants/version';
 import { FireBrandIcon } from './FireBrandIcon';
 
-export const LoginView: React.FC = () => {
+interface LoginViewProps {
+  onOpenPasswordRecovery?: (prefillIdentifier?: string) => void;
+}
+
+export const LoginView: React.FC<LoginViewProps> = ({ onOpenPasswordRecovery }) => {
   const { login, companySettings } = useApp();
 
   const [username, setUsername] = useState('');
@@ -244,11 +248,15 @@ export const LoginView: React.FC = () => {
 
                     <button
                       type="button"
-                      onClick={() =>
-                        setInfoMessage(
-                          'Para redefinição ou criação de senha, solicite ao administrador do sistema em Configurações.'
-                        )
-                      }
+                      onClick={() => {
+                        if (onOpenPasswordRecovery) {
+                          onOpenPasswordRecovery(username);
+                        } else {
+                          setInfoMessage(
+                            'Para redefinição ou criação de senha, acesse a tela de recuperação de senha.'
+                          );
+                        }
+                      }}
                       className="text-[#C2410C] hover:text-[#9A3412] hover:underline font-semibold cursor-pointer"
                     >
                       Esqueceu a senha?

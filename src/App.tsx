@@ -8,6 +8,7 @@ import { LogoutConfirmationModal } from './components/LogoutConfirmationModal';
 import { PaymentReceiptModal } from './components/PaymentReceiptModal';
 import { OsPaymentReceiptPromptModal } from './components/OsPaymentReceiptPromptModal';
 import { LoginView } from './components/LoginView';
+import { PasswordRecoveryView } from './components/PasswordRecoveryView';
 import { SystemFooter } from './components/SystemFooter';
 import { ApiFeedbackBanner } from './components/ApiFeedbackBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -316,9 +317,56 @@ const MainLayout: React.FC = () => {
 
 const AppContent: React.FC = () => {
   const { isAuthenticated } = useApp();
+  const [authScreen, setAuthScreen] = useState<'login' | 'recovery'>(() => {
+    try {
+      const h = window.location.hash.replace(/^#/, '').toLowerCase();
+      return h === 'recuperar-senha' || h === 'forgot-password' ? 'recovery' : 'login';
+    } catch {
+      return 'login';
+    }
+  });
+  const [recoveryPrefill, setRecoveryPrefill] = useState('');
+
+  React.useEffect(() => {
+    const syncAuthHash = () => {
+      try {
+        const h = window.location.hash.replace(/^#/, '').toLowerCase();
+        if (h === 'recuperar-senha' || h === 'forgot-password') {
+          setAuthScreen('recovery');
+        } else if (h === 'login' || h === '') {
+          setAuthScreen('login');
+        }
+      } catch {}
+    };
+    window.addEventListener('hashchange', syncAuthHash);
+    return () => window.removeEventListener('hashchange', syncAuthHash);
+  }, []);
 
   if (!isAuthenticated) {
-    return <LoginView />;
+    if (authScreen === 'recovery') {
+      return (
+        <PasswordRecoveryView
+          initialIdentifier={recoveryPrefill}
+          onBackToLogin={() => {
+            setAuthScreen('login');
+            try {
+              window.history.replaceState(null, '', '#login');
+            } catch {}
+          }}
+        />
+      );
+    }
+    return (
+      <LoginView
+        onOpenPasswordRecovery={(prefill) => {
+          setRecoveryPrefill(prefill || '');
+          setAuthScreen('recovery');
+          try {
+            window.history.replaceState(null, '', '#recuperar-senha');
+          } catch {}
+        }}
+      />
+    );
   }
 
   return <MainLayout />;

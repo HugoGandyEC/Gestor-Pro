@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { 
   UserSquare2, 
   Plus, 
@@ -12,6 +12,8 @@ import {
   Trash2, 
   FileSpreadsheet, 
   CheckCircle2, 
+  AlertTriangle,
+  FileUp,
   Building2,
   User,
   MessageSquare,
@@ -32,6 +34,12 @@ import { LiveSearchInput } from '../../components/LiveSearchInput';
 import { RecordDetailModal } from '../../components/RecordDetailModal';
 import { ViewModeToggle, ViewMode } from '../../components/ViewModeToggle';
 import { useRowHoverTooltip } from '../../components/RowHoverTooltip';
+import {
+  parseClientsCsvPreview,
+  readSpreadsheetOrCsvToText,
+  CLIENT_CSV_TEMPLATE,
+  type ClientDuplicatePolicy,
+} from '../../utils/clientCsvImport';
 
 export const ClientsView: React.FC = () => {
   const { 
@@ -107,11 +115,21 @@ export const ClientsView: React.FC = () => {
   // CSV Import Modal State
   const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
   const [csvContent, setCsvContent] = useState('');
-  const [csvResult, setCsvResult] = useState<string | null>(null);
+  const [csvFileName, setCsvFileName] = useState('');
+  const [isReadingCsvFile, setIsReadingCsvFile] = useState(false);
+  const [csvDuplicatePolicy, setCsvDuplicatePolicy] = useState<ClientDuplicatePolicy>('skip');
+  const [csvResult, setCsvResult] = useState<{ success: boolean; message: string } | null>(null);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const csvPreview = useMemo(() => {
+    if (!csvContent.trim()) return null;
+    return parseClientsCsvPreview(csvContent, clients);
+  }, [csvContent, clients]);
 
   const filteredClients = useMemo(() => {
     return clients.filter(client => {
-      const isPJ = client.personType === 'PJ' || client.document.replace(/\D/g, '').length === 14;
+      const safeDoc = client.document || '';
+      const isPJ = client.personType === 'PJ' || safeDoc.replace(/\D/g, '').length === 14;
       if (typeFilter === 'pj' && !isPJ) return false;
       if (typeFilter === 'pf' && isPJ) return false;
 
@@ -123,21 +141,21 @@ export const ClientsView: React.FC = () => {
 
       // Search in addresses titles and streets too
       const matchesAddress = client.addresses?.some(a => 
-        a.title.toLowerCase().includes(term) ||
-        a.street.toLowerCase().includes(term) ||
-        a.city.toLowerCase().includes(term) ||
+        (a.title || '').toLowerCase().includes(term) ||
+        (a.street || '').toLowerCase().includes(term) ||
+        (a.city || '').toLowerCase().includes(term) ||
         (a.referencePoint && a.referencePoint.toLowerCase().includes(term))
       );
 
       return (
-        client.name.toLowerCase().includes(term) ||
+        (client.name || '').toLowerCase().includes(term) ||
         (client.tradeName && client.tradeName.toLowerCase().includes(term)) ||
-        client.document.includes(term) ||
+        safeDoc.toLowerCase().includes(term) ||
         (client.rg && client.rg.toLowerCase().includes(term)) ||
         (client.contactPerson && client.contactPerson.toLowerCase().includes(term)) ||
-        client.city.toLowerCase().includes(term) ||
-        client.phone.includes(term) ||
-        client.email.toLowerCase().includes(term) ||
+        (client.city || '').toLowerCase().includes(term) ||
+        (client.phone || '').includes(term) ||
+        (client.email || '').toLowerCase().includes(term) ||
         Boolean(matchesAddress)
       );
     });
@@ -467,41 +485,42 @@ export const ClientsView: React.FC = () => {
     ];
 
     const rows = clients.map(c => {
-      const isPj = c.personType === 'PJ' || c.document.replace(/\D/g, '').length === 14;
+      const safeDoc = c.document || '';
+      const isPj = c.personType === 'PJ' || safeDoc.replace(/\D/g, '').length === 14;
       const primaryAddr = c.addresses?.find(a => a.isDefault) || c.addresses?.[0] || {
         title: 'Principal',
-        street: c.street,
-        number: c.number,
-        neighborhood: c.neighborhood,
-        city: c.city,
-        state: c.state
+        street: c.street || '',
+        number: c.number || '',
+        neighborhood: c.neighborhood || '',
+        city: c.city || '',
+        state: c.state || ''
       };
 
       return [
         c.id,
         isPj ? 'PJ' : 'PF',
         c.customerType === 'atacado' ? 'Atacado' : 'Varejo',
-        `"${c.name.replace(/"/g, '""')}"`,
+        `"${(c.name || '').replace(/"/g, '""')}"`,
         `"${(c.tradeName || '').replace(/"/g, '""')}"`,
-        c.document,
+        safeDoc,
         `"${(c.rg || '').replace(/"/g, '""')}"`,
         `"${(c.stateRegistration || '').replace(/"/g, '""')}"`,
         `"${(c.contactPerson || '').replace(/"/g, '""')}"`,
-        c.email,
-        c.phone,
+        c.email || '',
+        c.phone || '',
         c.secondaryPhone || '',
         c.addresses ? c.addresses.length : 1,
-        `"${primaryAddr.title.replace(/"/g, '""')}"`,
-        `"${primaryAddr.street.replace(/"/g, '""')}"`,
-        primaryAddr.number,
-        `"${primaryAddr.neighborhood.replace(/"/g, '""')}"`,
-        `"${primaryAddr.city.replace(/"/g, '""')}"`,
-        primaryAddr.state,
-        c.createdAt
+        `"${(primaryAddr.title || '').replace(/"/g, '""')}"`,
+        `"${(primaryAddr.street || '').replace(/"/g, '""')}"`,
+        primaryAddr.number || '',
+        `"${(primaryAddr.neighborhood || '').replace(/"/g, '""')}"`,
+        `"${(primaryAddr.city || '').replace(/"/g, '""')}"`,
+        primaryAddr.state || '',
+        c.createdAt || ''
       ];
     });
 
-    const csvData = [headers.join(';'), ...rows.map(r => r.join(';'))].join('\n');
+    const csvData = '\uFEFF' + [headers.join(';'), ...rows.map(r => r.join(';'))].join('\n');
     const blob = new Blob([csvData], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -510,12 +529,56 @@ export const ClientsView: React.FC = () => {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadCsvTemplate = () => {
+    const blob = new Blob(['\uFEFF' + CLIENT_CSV_TEMPLATE], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', 'modelo_importacao_clientes.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCsvFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsReadingCsvFile(true);
+    setCsvResult(null);
+    try {
+      const text = await readSpreadsheetOrCsvToText(file);
+      if (!text.trim()) {
+        setCsvResult({ success: false, message: 'O arquivo selecionado está vazio.' });
+        return;
+      }
+      setCsvContent(text);
+      setCsvFileName(file.name);
+    } catch {
+      setCsvResult({
+        success: false,
+        message: 'Não foi possível ler o arquivo. Envie uma planilha .CSV, .TXT, .XLSX ou .XLS válida.'
+      });
+    } finally {
+      setIsReadingCsvFile(false);
+      e.target.value = '';
+    }
   };
 
   const handleProcessCsv = () => {
-    if (!csvContent.trim()) return;
-    const res = importCsvClients(csvContent);
-    setCsvResult(res.message);
+    if (!csvContent.trim()) {
+      setCsvResult({ success: false, message: 'Selecione um arquivo ou cole os dados antes de importar.' });
+      return;
+    }
+    const res = importCsvClients(csvContent, { duplicatePolicy: csvDuplicatePolicy });
+    setCsvResult({ success: res.success, message: res.message });
+    if (res.success && ((res.count || 0) > 0 || (res.updatedCount || 0) > 0)) {
+      setCsvContent('');
+      setCsvFileName('');
+    }
   };
 
   // Helper to get client orders
@@ -551,22 +614,21 @@ export const ClientsView: React.FC = () => {
         <div className="flex items-center gap-2 flex-wrap shrink-0">
           <button
             onClick={() => {
-              setCsvContent(`Nome;Documento;Telefone;Email;CEP;Rua;Numero;Tipo_Cliente
-Condomínio Solar das Águas;33.444.555/0001-88;(11) 94444-5555;contato@solardasaguas.com;04538-132;Rua Tabapuã;145;Varejo
-Indústria Química Alpha Ltda;55.666.777/0001-99;(11) 3211-9900;compras@alphasa.com.br;09015-000;Av das Indústrias;800;Atacado
-Dr. Eduardo Prado;123.456.789-00;(11) 98888-7777;eduardo@prado.com;01452-002;Av Faria Lima;2200;Varejo`);
+              setCsvContent('');
+              setCsvFileName('');
+              setCsvDuplicatePolicy('skip');
               setCsvResult(null);
               setIsCsvModalOpen(true);
             }}
-            className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#363739] bg-white border border-[#d8d8d8] rounded-lg hover:bg-[#f4f5f6] transition-colors shadow-2xs"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#363739] bg-white border border-[#d8d8d8] rounded-lg hover:bg-[#f4f5f6] transition-colors shadow-2xs cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5 text-[#707174]" />
-            Importar CSV
+            Importar CSV / Excel
           </button>
 
           <button
             onClick={handleExportCsv}
-            className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#363739] bg-white border border-[#d8d8d8] rounded-lg hover:bg-[#f4f5f6] transition-colors shadow-2xs"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#363739] bg-white border border-[#d8d8d8] rounded-lg hover:bg-[#f4f5f6] transition-colors shadow-2xs cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-[#707174]" />
             Exportar CSV
@@ -692,7 +754,7 @@ Dr. Eduardo Prado;123.456.789-00;(11) 98888-7777;eduardo@prado.com;01452-002;Av 
               </thead>
               <tbody className="text-slate-700">
                 {paginatedClients.map((client) => {
-                  const isPJ = client.personType === 'PJ' || client.document.replace(/\D/g, '').length === 14;
+                  const isPJ = client.personType === 'PJ' || (client.document || '').replace(/\D/g, '').length === 14;
                   const ordersCount = getClientOrdersCount(client.id);
                   const clientAddresses = client.addresses && client.addresses.length > 0
                     ? client.addresses
@@ -794,9 +856,9 @@ Dr. Eduardo Prado;123.456.789-00;(11) 98888-7777;eduardo@prado.com;01452-002;Av 
         ) : (
           <div className="p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 bg-slate-50/40">
             {paginatedClients.map((client) => {
-              const isPJ = client.personType === 'PJ' || client.document.replace(/\D/g, '').length === 14;
+              const isPJ = client.personType === 'PJ' || (client.document || '').replace(/\D/g, '').length === 14;
               const ordersCount = getClientOrdersCount(client.id);
-              const cleanPhone = client.phone.replace(/\D/g, '');
+              const cleanPhone = (client.phone || '').replace(/\D/g, '');
               const clientAddresses = client.addresses && client.addresses.length > 0
                 ? client.addresses
                 : [{
@@ -1744,46 +1806,175 @@ Dr. Eduardo Prado;123.456.789-00;(11) 98888-7777;eduardo@prado.com;01452-002;Av 
         </div>
       )}
 
-      {/* Modal Importação CSV */}
+      {/* Modal Importação CSV / Excel */}
       {isCsvModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 border border-slate-200">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl p-6 border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2">
                 <div className="p-1.5 bg-blue-100 text-blue-700 rounded-lg">
                   <FileSpreadsheet className="w-4 h-4" />
                 </div>
-                <h3 className="font-bold text-slate-900 text-base">Importação em Lote via CSV/Excel</h3>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-base">Importação em Lote de Clientes (CSV / Excel)</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Envie planilhas .CSV, .TXT, .XLSX ou .XLS — aceita colunas exportadas pelo próprio sistema ou de outros ERPs.
+                  </p>
+                </div>
               </div>
-              <button 
-                onClick={() => setIsCsvModalOpen(false)} 
-                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg"
+              <button
+                onClick={() => setIsCsvModalOpen(false)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+                aria-label="Fechar modal"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-4 text-xs mt-4">
-              <p className="text-slate-600">
-                Cole o conteúdo no formato CSV separado por ponto e vírgula (;):
-                <br />
-                <code className="text-[11px] text-blue-700 font-mono bg-blue-50 p-1 rounded block mt-1">
-                  Nome;Documento;Telefone;Email;CEP;Rua;Numero;Tipo_Cliente
-                </code>
-              </p>
+              {/* Upload + Modelo */}
+              <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-300">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="p-2 bg-white border border-slate-200 rounded-lg text-blue-600 shrink-0">
+                    <FileUp className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-800 truncate">
+                      {csvFileName ? `Arquivo carregado: ${csvFileName}` : 'Selecione sua planilha de clientes'}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Detecta automaticamente delimitador (; ou ,), acentuação Windows/UTF-8 e nomes das colunas.
+                    </p>
+                  </div>
+                </div>
 
-              <textarea
-                rows={6}
-                value={csvContent}
-                onChange={(e) => setCsvContent(e.target.value)}
-                placeholder="Nome;Documento;Telefone;Email;CEP;Rua;Numero..."
-                className="w-full p-2.5 font-mono text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white"
-              />
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    ref={csvFileInputRef}
+                    type="file"
+                    accept=".csv,.txt,.xlsx,.xls"
+                    onChange={handleCsvFileUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => csvFileInputRef.current?.click()}
+                    disabled={isReadingCsvFile}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {isReadingCsvFile ? 'Lendo...' : 'Selecionar Arquivo'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadCsvTemplate}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Baixar Modelo
+                  </button>
+                </div>
+              </div>
 
+              {/* Política de duplicados */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-white border border-slate-200">
+                <div>
+                  <p className="font-semibold text-slate-800">Tratamento de clientes duplicados</p>
+                  <p className="text-[11px] text-slate-500">Compara CPF/CNPJ (ou Nome + Telefone) com sua base atual.</p>
+                </div>
+                <select
+                  value={csvDuplicatePolicy}
+                  onChange={(e) => setCsvDuplicatePolicy(e.target.value as ClientDuplicatePolicy)}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                >
+                  <option value="skip">Ignorar duplicados (recomendado)</option>
+                  <option value="update">Atualizar dados dos existentes</option>
+                  <option value="allow">Importar tudo como novo</option>
+                </select>
+              </div>
+
+              {/* Textarea para colar ou revisar */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="font-semibold text-slate-700">
+                    Conteúdo da planilha (você também pode colar diretamente abaixo)
+                  </label>
+                  {csvContent && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCsvContent('');
+                        setCsvFileName('');
+                        setCsvResult(null);
+                      }}
+                      className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                    >
+                      Limpar
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={6}
+                  value={csvContent}
+                  onChange={(e) => {
+                    setCsvContent(e.target.value);
+                    setCsvResult(null);
+                  }}
+                  placeholder={`Nome;Documento;Telefone;Email;CEP;Rua;Numero;Bairro;Cidade;UF;Tipo_Cliente\nCondomínio Solar das Águas;33.444.555/0001-88;(11) 94444-5555;contato@empresa.com;04538-132;Rua Tabapuã;145;Itaim Bibi;São Paulo;SP;Varejo`}
+                  className="w-full p-2.5 font-mono text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                />
+              </div>
+
+              {/* Pré-visualização em tempo real */}
+              {csvPreview && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                      {csvPreview.validRows.length} novo(s)
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800">
+                      {csvPreview.duplicateRows.length} duplicado(s)
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800">
+                      {csvPreview.errors.length} erro(s)
+                    </span>
+                    <span className="text-slate-500 font-normal ml-auto">
+                      Delimitador: <strong className="text-slate-700">{csvPreview.delimiter === '\t' ? 'TAB' : csvPreview.delimiter}</strong>
+                      {csvPreview.hasHeader ? ' · Cabeçalho detectado' : ' · Sem cabeçalho'}
+                    </span>
+                  </div>
+
+                  {csvPreview.errors.length > 0 && (
+                    <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2 space-y-0.5">
+                      <p className="font-semibold">Linhas com problema (serão ignoradas):</p>
+                      {csvPreview.errors.slice(0, 5).map((err, idx) => (
+                        <p key={`${err.rowNumber}-${idx}`}>
+                          Linha {err.rowNumber}: {err.reason}
+                        </p>
+                      ))}
+                      {csvPreview.errors.length > 5 && (
+                        <p className="text-rose-600">... e mais {csvPreview.errors.length - 5} linha(s).</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Banner de resultado (verde sucesso / vermelho erro) */}
               {csvResult && (
-                <div className="p-2.5 rounded-lg bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>{csvResult}</span>
+                <div
+                  className={`p-3 rounded-lg font-semibold border flex items-center gap-2 ${
+                    csvResult.success
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-800 border-rose-200'
+                  }`}
+                >
+                  {csvResult.success ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  )}
+                  <span>{csvResult.message}</span>
                 </div>
               )}
 
@@ -1791,16 +1982,24 @@ Dr. Eduardo Prado;123.456.789-00;(11) 98888-7777;eduardo@prado.com;01452-002;Av 
                 <button
                   type="button"
                   onClick={() => setIsCsvModalOpen(false)}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
                 >
                   Fechar
                 </button>
                 <button
                   type="button"
                   onClick={handleProcessCsv}
-                  className="px-4 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors"
+                  disabled={!csvContent.trim() || isReadingCsvFile}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg shadow-sm transition-colors cursor-pointer"
                 >
-                  Importar Linhas
+                  Importar Clientes
+                  {csvPreview && (csvPreview.validRows.length > 0 || (csvDuplicatePolicy !== 'skip' && csvPreview.duplicateRows.length > 0))
+                    ? ` (${
+                        csvDuplicatePolicy === 'skip'
+                          ? csvPreview.validRows.length
+                          : csvPreview.validRows.length + csvPreview.duplicateRows.length
+                      })`
+                    : ''}
                 </button>
               </div>
             </div>

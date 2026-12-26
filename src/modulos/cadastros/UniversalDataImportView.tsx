@@ -48,6 +48,7 @@ import {
 } from '../../services/fileUploadTracker';
 import { DuplicateUploadModal } from '../../components/DuplicateUploadModal';
 import { UniversalProductReconciliationPanel } from '../estoque/UniversalProductReconciliationPanel';
+import { decodeTextFileSmart, parseDelimitedTable } from '../../utils/clientCsvImport';
 
 export type ImportEntity = 
   | 'clients' 
@@ -76,16 +77,18 @@ const ENTITIES_CONFIG: EntityDefinition[] = [
     description: 'Cadastro de clientes físicos e jurídicos, contatos e endereços.',
     fields: [
       { key: 'name', label: 'Nome / Razão Social', required: true, sample: 'Hotel Fazenda das Águas Ltda' },
+      { key: 'tradeName', label: 'Nome Fantasia', required: false, sample: 'Hotel das Águas' },
       { key: 'customerType', label: 'Tipo Cliente (Varejo/Atacado)', required: false, sample: 'Atacado' },
       { key: 'document', label: 'CPF / CNPJ', required: false, sample: '12.345.678/0001-90' },
-      { key: 'phone', label: 'Telefone / WhatsApp', required: true, sample: '(11) 98765-4321' },
+      { key: 'rgIe', label: 'RG / Inscrição Estadual', required: false, sample: '110.222.333.444' },
+      { key: 'phone', label: 'Telefone / WhatsApp', required: false, sample: '(11) 98765-4321' },
       { key: 'email', label: 'E-mail', required: false, sample: 'contato@aguas.com.br' },
-      { key: 'city', label: 'Cidade', required: false, sample: 'Campinas' },
-      { key: 'state', label: 'Estado (UF)', required: false, sample: 'SP' },
+      { key: 'cep', label: 'CEP', required: false, sample: '13080-000' },
       { key: 'street', label: 'Logradouro / Rua', required: false, sample: 'Av. das Termas' },
       { key: 'number', label: 'Número', required: false, sample: '500' },
       { key: 'neighborhood', label: 'Bairro', required: false, sample: 'Solar' },
-      { key: 'cep', label: 'CEP', required: false, sample: '13080-000' }
+      { key: 'city', label: 'Cidade', required: false, sample: 'Campinas' },
+      { key: 'state', label: 'Estado (UF)', required: false, sample: 'SP' }
     ]
   },
   {
@@ -765,18 +768,25 @@ export const UniversalDataImportView: React.FC = () => {
       const matchedHeader = headers.find(h => {
         const hNorm = norm(h);
         if (hNorm === fieldNorm || hNorm === fieldLabelNorm) return true;
-        // Common aliases
-        if (field.key === 'name' && (hNorm.includes('nome') || hNorm.includes('razao') || hNorm.includes('cliente') || hNorm.includes('descricao'))) return true;
+        // Common aliases (com guarda para não confundir Tipo_Cliente ou Nome_Fantasia com Nome)
+        if (field.key === 'tradeName' && hNorm.includes('fantasia')) return true;
+        if (field.key === 'customerType' && (hNorm.includes('tipocliente') || hNorm === 'tipo' || hNorm.includes('varejo') || hNorm.includes('atacado') || hNorm.includes('perfil'))) return true;
+        if (field.key === 'name' && !hNorm.includes('tipo') && !hNorm.includes('fantasia') && (hNorm.includes('nome') || hNorm.includes('razao') || hNorm.includes('cliente') || hNorm.includes('descricao'))) return true;
         if (field.key === 'barcode' && (hNorm.includes('ean') || hNorm.includes('gtin') || hNorm.includes('barras') || hNorm.includes('barcode') || hNorm.includes('cean'))) return true;
-        if (field.key === 'document' && (hNorm.includes('cpf') || hNorm.includes('cnpj') || hNorm.includes('documento') || hNorm.includes('doc'))) return true;
-        if (field.key === 'phone' && (hNorm.includes('tel') || hNorm.includes('cel') || hNorm.includes('fone') || hNorm.includes('contato'))) return true;
-        if (field.key === 'email' && (hNorm.includes('mail'))) return true;
+        if (field.key === 'document' && (hNorm.includes('cpf') || hNorm.includes('cnpj') || hNorm.includes('documento') || hNorm === 'doc')) return true;
+        if (field.key === 'rgIe' && (hNorm === 'rg' || hNorm === 'ie' || hNorm.includes('rgie') || hNorm.includes('inscricao'))) return true;
+        if (field.key === 'phone' && (hNorm.includes('tel') || hNorm.includes('cel') || hNorm.includes('whatsapp') || hNorm.includes('fone') || hNorm.includes('contato'))) return true;
+        if (field.key === 'email' && hNorm.includes('mail')) return true;
+        if (field.key === 'cep' && (hNorm === 'cep' || hNorm.includes('postal'))) return true;
+        if (field.key === 'street' && (hNorm === 'rua' || hNorm.includes('logradouro') || hNorm.includes('endereco'))) return true;
+        if (field.key === 'number' && (hNorm === 'numero' || hNorm === 'num' || hNorm === 'nro')) return true;
+        if (field.key === 'neighborhood' && hNorm.includes('bairro')) return true;
         if (field.key === 'standardPrice' && (hNorm.includes('preco') || hNorm.includes('valor') || hNorm.includes('total'))) return true;
         if (field.key === 'costPrice' && (hNorm.includes('custo') || hNorm.includes('compra'))) return true;
         if (field.key === 'retailPrice' && (hNorm.includes('venda') || hNorm.includes('varejo') || hNorm.includes('preco'))) return true;
         if (field.key === 'currentStock' && (hNorm.includes('estoque') || hNorm.includes('qtd') || hNorm.includes('quantidade'))) return true;
         if (field.key === 'city' && (hNorm.includes('cidade') || hNorm.includes('municipio'))) return true;
-        if (field.key === 'state' && (hNorm.includes('uf') || hNorm.includes('estado'))) return true;
+        if (field.key === 'state' && (hNorm === 'uf' || hNorm.includes('estado'))) return true;
         if (field.key === 'category' && (hNorm.includes('categoria') || hNorm.includes('grupo') || hNorm.includes('tipo'))) return true;
         return false;
       });
@@ -789,49 +799,10 @@ export const UniversalDataImportView: React.FC = () => {
     setColumnMapping(mapping);
   };
 
-  // CSV / TXT Delimiter Detector and Parser
+  // CSV / TXT Delimiter Detector and Parser (RFC-4180 com suporte a aspas e UTF-8 BOM)
   const parseDelimitedText = (text: string) => {
-    const lines = text.split(/\r?\n/).filter(l => l.trim() !== '');
-    if (lines.length === 0) return { headers: [], rows: [] };
-
-    // Detect delimiter in first line (; , \t |)
-    const firstLine = lines[0];
-    const counts = {
-      ';': (firstLine.match(/;/g) || []).length,
-      ',': (firstLine.match(/,/g) || []).length,
-      '\t': (firstLine.match(/\t/g) || []).length,
-      '|': (firstLine.match(/\|/g) || []).length
-    };
-    let delim = ';';
-    let max = -1;
-    (Object.keys(counts) as (keyof typeof counts)[]).forEach(d => {
-      if (counts[d] > max) {
-        max = counts[d];
-        delim = d;
-      }
-    });
-
-    const splitLine = (l: string) => {
-      if (delim === '|') {
-        return l.split('|').map(s => s.trim()).filter((s, i, a) => !(i === 0 && s === '') && !(i === a.length - 1 && s === ''));
-      }
-      return l.split(delim).map(s => s.trim().replace(/^["']|["']$/g, ''));
-    };
-
-    const headers = splitLine(lines[0]);
-    const rows: Record<string, any>[] = [];
-
-    for (let i = 1; i < lines.length; i++) {
-      const cols = splitLine(lines[i]);
-      if (cols.length === 0 || cols.every(c => c === '')) continue;
-      const row: Record<string, any> = {};
-      headers.forEach((h, idx) => {
-        row[h] = cols[idx] || '';
-      });
-      rows.push(row);
-    }
-
-    return { headers, rows };
+    const parsed = parseDelimitedTable(text);
+    return { headers: parsed.headers, rows: parsed.rows };
   };
 
   // SQL Dump Parser (INSERT INTO table VALUES (...))
@@ -1012,8 +983,8 @@ export const UniversalDataImportView: React.FC = () => {
           setFeedbackMessage({ type: 'error', text: 'Nenhum comando INSERT encontrado no arquivo SQL.' });
         }
       } else {
-        // CSV or TXT
-        const text = await file.text();
+        // CSV or TXT com detecção automática de UTF-8 / Windows-1252 (Excel BR)
+        const text = await decodeTextFileSmart(file);
         const res = parseDelimitedText(text);
         if (res.rows.length > 0) {
           setParsedHeaders(res.headers);
@@ -1123,24 +1094,42 @@ export const UniversalDataImportView: React.FC = () => {
       let importedCount = 0;
 
       if (selectedEntity === 'clients') {
-        const mappedClients = rowsToImport.map(row => {
-          const rawType = String(row[columnMapping['customerType']] || '').trim().toLowerCase();
-          const customerType: 'varejo' | 'atacado' = rawType.includes('atacad') ? 'atacado' : 'varejo';
-          return {
-            name: String(row[columnMapping['name']] || '').trim() || 'Cliente Importado',
-            tradeName: String(row[columnMapping['tradeName']] || '').trim() || undefined,
-            customerType,
-            document: String(row[columnMapping['document']] || '').trim(),
-            phone: String(row[columnMapping['phone']] || '').trim() || '(11) 90000-0000',
-            email: String(row[columnMapping['email']] || '').trim() || 'cliente@firegestao.com.br',
-            city: String(row[columnMapping['city']] || '').trim() || 'Cidade',
-            state: String(row[columnMapping['state']] || '').trim() || 'SP',
-            street: String(row[columnMapping['street']] || '').trim() || 'Rua Principal',
-            number: String(row[columnMapping['number']] || '').trim() || 'S/N',
-            neighborhood: String(row[columnMapping['neighborhood']] || '').trim() || 'Bairro',
-            cep: String(row[columnMapping['cep']] || '').trim() || '00000-000'
-          };
-        });
+        const mappedClients = rowsToImport
+          .map(row => {
+            const name = String(row[columnMapping['name']] || '').trim();
+            if (!name) return null;
+            const rawType = String(row[columnMapping['customerType']] || '').trim().toLowerCase();
+            const customerType: 'varejo' | 'atacado' = rawType.includes('atacad') ? 'atacado' : 'varejo';
+            const document = String(row[columnMapping['document']] || '').trim();
+            const docDigits = document.replace(/\D/g, '');
+            const personType: 'PF' | 'PJ' = docDigits.length === 14 ? 'PJ' : 'PF';
+            const rgIe = String(row[columnMapping['rgIe']] || '').trim();
+            return {
+              name,
+              tradeName: String(row[columnMapping['tradeName']] || '').trim() || undefined,
+              personType,
+              customerType,
+              document,
+              rg: personType === 'PF' && rgIe ? rgIe : undefined,
+              stateRegistration: personType === 'PJ' && rgIe ? rgIe : undefined,
+              phone: String(row[columnMapping['phone']] || '').trim(),
+              email: String(row[columnMapping['email']] || '').trim(),
+              city: String(row[columnMapping['city']] || '').trim(),
+              state: String(row[columnMapping['state']] || '').trim().toUpperCase().slice(0, 2),
+              street: String(row[columnMapping['street']] || '').trim(),
+              number: String(row[columnMapping['number']] || '').trim(),
+              neighborhood: String(row[columnMapping['neighborhood']] || '').trim(),
+              cep: String(row[columnMapping['cep']] || '').trim()
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+        if (mappedClients.length === 0) {
+          setFeedbackMessage({
+            type: 'error',
+            text: 'Nenhuma linha selecionada possui Nome / Razão Social preenchido. Verifique o mapeamento da coluna Nome.'
+          });
+          return;
+        }
         importedCount = batchImportClients(mappedClients, importMode);
       } else if (selectedEntity === 'services') {
         const mappedServices = rowsToImport.map(row => ({

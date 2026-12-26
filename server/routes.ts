@@ -26,11 +26,48 @@ interface SessionEntry {
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const activeSessions = new Map<string, SessionEntry>();
 
+interface PasswordResetEntry {
+  userId: string;
+  username: string;
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+}
+
+const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+const RESET_MAX_ATTEMPTS = 5;
+const passwordResetTokens = new Map<string, PasswordResetEntry>();
+
+const RECOVERY_RATE_WINDOW_MS = 15 * 60 * 1000;
+const RECOVERY_RATE_LIMIT = 10;
+const recoveryRateBuckets = new Map<string, number[]>();
+
+function isRecoveryRateLimited(ipKey: string): boolean {
+  const now = Date.now();
+  const recent = (recoveryRateBuckets.get(ipKey) || []).filter((ts) => now - ts < RECOVERY_RATE_WINDOW_MS);
+  if (recent.length >= RECOVERY_RATE_LIMIT) {
+    recoveryRateBuckets.set(ipKey, recent);
+    return true;
+  }
+  recent.push(now);
+  recoveryRateBuckets.set(ipKey, recent);
+  return false;
+}
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
 function pruneExpiredSessions(): void {
   const now = Date.now();
   for (const [token, entry] of activeSessions.entries()) {
     if (entry.expiresAt <= now) {
       activeSessions.delete(token);
+    }
+  }
+  for (const [userId, entry] of passwordResetTokens.entries()) {
+    if (entry.expiresAt <= now) {
+      passwordResetTokens.delete(userId);
     }
   }
 }
@@ -207,6 +244,160 @@ export function createMysqlApiRouter(): Router {
       activeSessions.delete(bearer);
     }
     res.status(204).end();
+  });
+
+  // Solicitação de código temporário de recuperação de senha (15 min, uso único, rate-limited)
+  router.post('/auth/forgot-password', requireMysqlReady, async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown');
+      if (isRecoveryRateLimited(clientIp)) {
+        res.status(429).json({
+          message: 'Muitas tentativas de recuperação. Aguarde alguns minutos antes de tentar novamente.'
+        });
+        return;
+      }
+
+      const identifier = toText(req.body?.identifier || req.body?.username || req.body?.email, 255).trim().toLowerCase();
+      if (!identifier) {
+        res.status(400).json({ message: 'Informe seu usuário ou e-mail cadastrado.' });
+        return;
+      }
+
+      pruneExpiredSessions();
+      const pool = getMysqlPool();
+      const [authRows] = await pool.execute<RowDataPacket[]>(
+        "SELECT id, username, email, name, active FROM auth_users WHERE LOWER(username) = ? OR LOWER(email) = ? OR (? = 'administrador' AND LOWER(username) = 'admin') LIMIT 1",
+        [identifier, identifier, identifier]
+      );
+
+      if (authRows.length > 0 && authRows[0].active) {
+        const row = authRows[0];
+        const code = String(crypto.randomInt(100000, 1000000));
+        passwordResetTokens.set(String(row.id), {
+          userId: String(row.id),
+          username: String(row.username),
+          codeHash: sha256Hex(code),
+          expiresAt: Date.now() + RESET_CODE_TTL_MS,
+          attempts: 0
+        });
+        console.info(
+          `[FIRE GESTÃO][Recuperação de Senha] Código temporário gerado para o usuário "${String(row.username)}" (válido por 15 min): ${code}`
+        );
+      }
+
+      const hasServerRecoveryKey = Boolean((process.env.PASSWORD_RECOVERY_KEY || '').trim());
+      res.json({
+        success: true,
+        expiresInMinutes: 15,
+        hasServerRecoveryKey,
+        message:
+          'Se o usuário ou e-mail informado estiver ativo, um código de 6 dígitos válido por 15 minutos foi gerado no servidor (verifique os logs do PM2 na VPS ou utilize a Chave de Recuperação do servidor).'
+      });
+    } catch (err) {
+      handleDbError(res, err, 'Erro ao iniciar recuperação de senha.');
+    }
+  });
+
+  // Confirmação e redefinição segura da senha no MySQL com hash scrypt
+  router.post('/auth/reset-password', requireMysqlReady, async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown');
+      if (isRecoveryRateLimited(clientIp)) {
+        res.status(429).json({
+          message: 'Muitas tentativas de redefinição. Aguarde alguns minutos e tente novamente.'
+        });
+        return;
+      }
+
+      const identifier = toText(req.body?.identifier || req.body?.username || req.body?.email, 255).trim().toLowerCase();
+      const resetCode = toText(req.body?.code || req.body?.token, 64).trim();
+      const recoveryKey = toText(req.body?.recoveryKey, 255).trim();
+      const newPassword = toText(req.body?.newPassword, 128);
+
+      if (!identifier) {
+        res.status(400).json({ message: 'Informe seu usuário ou e-mail cadastrado.' });
+        return;
+      }
+      if (newPassword.trim().length < 6) {
+        res.status(400).json({ message: 'A nova senha deve ter no mínimo 6 caracteres.' });
+        return;
+      }
+      if (!resetCode && !recoveryKey) {
+        res.status(400).json({ message: 'Informe o código de 6 dígitos ou a chave de recuperação do servidor.' });
+        return;
+      }
+
+      pruneExpiredSessions();
+      const pool = getMysqlPool();
+      const [authRows] = await pool.execute<RowDataPacket[]>(
+        "SELECT id, username, email, name, role, active, payload FROM auth_users WHERE LOWER(username) = ? OR LOWER(email) = ? OR (? = 'administrador' AND LOWER(username) = 'admin') LIMIT 1",
+        [identifier, identifier, identifier]
+      );
+
+      if (authRows.length === 0 || !authRows[0].active) {
+        res.status(400).json({ message: 'Código de recuperação inválido, expirado ou usuário inativo.' });
+        return;
+      }
+
+      const row = authRows[0];
+      const userId = String(row.id);
+      let authorized = false;
+
+      if (recoveryKey) {
+        const configuredRecoveryKey = (process.env.PASSWORD_RECOVERY_KEY || '').trim();
+        if (configuredRecoveryKey && constantTimeEquals(recoveryKey, configuredRecoveryKey)) {
+          authorized = true;
+        }
+      }
+
+      if (!authorized && resetCode) {
+        const entry = passwordResetTokens.get(userId);
+        if (entry && entry.expiresAt > Date.now()) {
+          if (entry.attempts >= RESET_MAX_ATTEMPTS) {
+            passwordResetTokens.delete(userId);
+          } else if (constantTimeEquals(sha256Hex(resetCode), entry.codeHash)) {
+            authorized = true;
+            passwordResetTokens.delete(userId);
+          } else {
+            entry.attempts += 1;
+            if (entry.attempts >= RESET_MAX_ATTEMPTS) {
+              passwordResetTokens.delete(userId);
+            }
+          }
+        }
+      }
+
+      if (!authorized) {
+        res.status(400).json({
+          message: 'Código de recuperação inválido ou expirado. Solicite um novo código e tente novamente.'
+        });
+        return;
+      }
+
+      const newHash = hashPasswordScrypt(newPassword);
+      const userPayload = parseJsonColumn<Record<string, unknown>>(row.payload);
+      delete userPayload.password;
+
+      await pool.execute(
+        'UPDATE auth_users SET password_hash = ?, payload = ? WHERE id = ?',
+        [newHash, JSON.stringify(userPayload), userId]
+      );
+
+      // Revoga todas as sessões antigas do usuário após a troca de senha
+      for (const [token, session] of activeSessions.entries()) {
+        if (session.userId === userId) {
+          activeSessions.delete(token);
+        }
+      }
+      passwordResetTokens.delete(userId);
+
+      res.json({
+        success: true,
+        message: 'Senha redefinida com sucesso! Você já pode entrar com sua nova senha.'
+      });
+    } catch (err) {
+      handleDbError(res, err, 'Erro ao redefinir senha no banco MySQL.');
+    }
   });
 
   // Todas as rotas de negócio abaixo exigem MySQL configurado e autenticação válida
@@ -839,6 +1030,75 @@ export function createMysqlApiRouter(): Router {
       res.status(201).json(rec);
     } catch (err) {
       handleDbError(res, err, 'Erro ao salvar cliente.');
+    }
+  });
+
+  router.post('/clientes/lote', async (req: Request, res: Response) => {
+    const rawClients = Array.isArray(req.body?.clients)
+      ? (req.body.clients as unknown[])
+      : Array.isArray(req.body)
+      ? (req.body as unknown[])
+      : null;
+    const mode = req.body?.mode === 'replace' ? 'replace' : 'append';
+
+    if (!rawClients || rawClients.length === 0) {
+      res.status(400).json({ message: 'Nenhum cliente válido informado para importação em lote.' });
+      return;
+    }
+    if (rawClients.length > 2000) {
+      res.status(400).json({ message: 'Limite de 2.000 clientes por lote. Divida a planilha em lotes menores.' });
+      return;
+    }
+
+    const pool = getMysqlPool();
+    let conn: Awaited<ReturnType<typeof pool.getConnection>> | null = null;
+    try {
+      conn = await pool.getConnection();
+      await conn.beginTransaction();
+
+      if (mode === 'replace') {
+        await conn.execute('DELETE FROM clients');
+      }
+
+      const savedRecords: EntityRecord[] = [];
+      for (const item of rawClients) {
+        const rec = ensureRecordObject(item, 'cli');
+        if (!rec || !toText(rec.name, 255).trim()) continue;
+        await conn.execute(
+          `INSERT INTO clients (id, name, document, phone, email, customer_type, payload)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+            name = VALUES(name), document = VALUES(document), phone = VALUES(phone),
+            email = VALUES(email), customer_type = VALUES(customer_type), payload = VALUES(payload)`,
+          [
+            rec.id,
+            toText(rec.name, 255),
+            toText(rec.document, 64),
+            toText(rec.phone, 64),
+            toText(rec.email, 255),
+            toText(rec.customerType || 'varejo', 32),
+            JSON.stringify(rec)
+          ]
+        );
+        savedRecords.push(rec);
+      }
+
+      await conn.commit();
+      res.status(201).json({
+        importedCount: savedRecords.length,
+        clients: savedRecords
+      });
+    } catch (err) {
+      if (conn) {
+        try {
+          await conn.rollback();
+        } catch {}
+      }
+      handleDbError(res, err, 'Erro ao importar lote de clientes no MySQL.');
+    } finally {
+      if (conn) {
+        conn.release();
+      }
     }
   });
 

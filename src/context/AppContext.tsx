@@ -68,6 +68,10 @@ import {
   sanitizeBarcode
 } from '../utils/stockImportHelpers';
 import {
+  parseClientsCsvPreview,
+  type ClientDuplicatePolicy
+} from '../utils/clientCsvImport';
+import {
   computeEmployeeNominalPay,
   getEmployeeRemunerationType,
   hasEmployeeCommission,
@@ -275,7 +279,17 @@ interface AppContextType {
     importRecordId?: string;
   };
   importNFeXml: (xmlContent: string) => { success: boolean; message: string; importedCount?: number; totalValue?: number };
-  importCsvClients: (csvContent: string) => { success: boolean; message: string; count?: number };
+  importCsvClients: (
+    csvContent: string,
+    options?: { duplicatePolicy?: ClientDuplicatePolicy }
+  ) => {
+    success: boolean;
+    message: string;
+    count?: number;
+    updatedCount?: number;
+    skippedDuplicates?: number;
+    errorCount?: number;
+  };
 
   // CRUD Operations
   addClient: (c: Omit<Client, 'id' | 'createdAt'>) => Client;
@@ -3327,40 +3341,109 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  // CSV Bulk Client Import
-  const importCsvClients = (csvContent: string) => {
+  // CSV Bulk Client Import (com detecção de cabeçalho, aspas RFC-4180, duplicados e persistência MySQL)
+  const importCsvClients = (
+    csvContent: string,
+    options?: { duplicatePolicy?: ClientDuplicatePolicy }
+  ) => {
     try {
-      const lines = csvContent.split('\n').filter(l => l.trim().length > 0);
-      let count = 0;
-      lines.slice(1).forEach((line, idx) => {
-        const parts = line.split(/[;,]/);
-        if (parts.length >= 3 && parts[0].trim()) {
-          const rawCustomerType = (parts[7]?.replace(/"/g, '').trim() || '').toLowerCase();
-          const normalizedCustomerType = rawCustomerType.includes('atacad') ? 'atacado' : 'varejo';
-          const newCli: Client = {
-            id: `cli-csv-${Date.now()}-${idx}`,
-            customerType: normalizedCustomerType,
-            name: parts[0].replace(/"/g, '').trim(),
-            document: parts[1]?.replace(/"/g, '').trim() || '',
-            phone: parts[2]?.replace(/"/g, '').trim() || '(11) 99999-9999',
-            email: parts[3]?.replace(/"/g, '').trim() || 'contato@cliente.com.br',
-            cep: parts[4]?.replace(/"/g, '').trim() || '01001-000',
-            street: parts[5]?.replace(/"/g, '').trim() || 'Rua das Indústrias',
-            number: parts[6]?.replace(/"/g, '').trim() || '100',
-            neighborhood: 'Centro',
-            city: 'São Paulo',
-            state: 'SP',
-            createdAt: new Date().toISOString().split('T')[0]
-          };
-          setClients(prev => [newCli, ...prev]);
-          syncClientToCloud(newCli);
-          count++;
+      const duplicatePolicy: ClientDuplicatePolicy = options?.duplicatePolicy || 'skip';
+      const preview = parseClientsCsvPreview(csvContent, clients);
+
+      const toInsert: Client[] = [];
+      const toUpdate: Client[] = [];
+      const todayIso = new Date().toISOString().split('T')[0];
+      const baseTs = Date.now();
+
+      preview.validRows.forEach((row, idx) => {
+        toInsert.push({
+          ...row.client,
+          id: `cli-csv-${baseTs}-${idx}`,
+          createdAt: todayIso
+        });
+      });
+
+      let skippedDuplicates = 0;
+      preview.duplicateRows.forEach((row, idx) => {
+        if (duplicatePolicy === 'skip') {
+          skippedDuplicates += 1;
+        } else if (duplicatePolicy === 'update' && row.existingClientId) {
+          const existing = clients.find((c) => c.id === row.existingClientId);
+          if (existing) {
+            toUpdate.push({
+              ...existing,
+              ...row.client,
+              id: existing.id,
+              createdAt: existing.createdAt || todayIso
+            });
+          } else {
+            skippedDuplicates += 1;
+          }
+        } else {
+          toInsert.push({
+            ...row.client,
+            id: `cli-csv-${baseTs}-dup-${idx}`,
+            createdAt: todayIso
+          });
         }
       });
-      addAuditLog('Importação CSV', `${count} clientes importados via arquivo CSV/Excel.`);
-      return { success: true, message: `${count} clientes importados com sucesso!`, count };
-    } catch {
-      return { success: false, message: 'Erro ao processar o arquivo CSV.' };
+
+      const allToPersist = [...toInsert, ...toUpdate];
+      if (allToPersist.length === 0) {
+        const msg =
+          skippedDuplicates > 0
+            ? `Nenhum novo cliente importado (${skippedDuplicates} duplicado(s) ignorado(s)).`
+            : preview.errors.length > 0
+            ? `Nenhum cliente válido encontrado (${preview.errors.length} linha(s) com erro).`
+            : 'Nenhum cliente válido encontrado no arquivo.';
+        return {
+          success: false,
+          message: msg,
+          count: 0,
+          updatedCount: 0,
+          skippedDuplicates,
+          errorCount: preview.errors.length
+        };
+      }
+
+      const previousSnapshot = clients;
+      const updatedMap = new Map(toUpdate.map((c) => [c.id, c]));
+      setClients((prev) => [
+        ...toInsert,
+        ...prev.map((c) => updatedMap.get(c.id) || c)
+      ]);
+
+      if (apiConfig.isConfigured) {
+        runApiMutation(
+          () => erpApi.clients.batchCreate(allToPersist, 'append'),
+          () => setClients(previousSnapshot)
+        );
+      } else {
+        allToPersist.forEach((cli) => syncClientToCloud(cli));
+      }
+
+      const summaryParts: string[] = [];
+      if (toInsert.length > 0) summaryParts.push(`${toInsert.length} novo(s)`);
+      if (toUpdate.length > 0) summaryParts.push(`${toUpdate.length} atualizado(s)`);
+      if (skippedDuplicates > 0) summaryParts.push(`${skippedDuplicates} duplicado(s) ignorado(s)`);
+      if (preview.errors.length > 0) summaryParts.push(`${preview.errors.length} linha(s) inválida(s)`);
+
+      const summaryText = `Importação concluída: ${summaryParts.join(' · ')}.`;
+      addAuditLog('Importação de Clientes', summaryText);
+
+      return {
+        success: true,
+        message: summaryText,
+        count: toInsert.length,
+        updatedCount: toUpdate.length,
+        skippedDuplicates,
+        errorCount: preview.errors.length
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: err instanceof Error ? `Erro ao processar importação: ${err.message}` : 'Erro ao processar o arquivo CSV.'
+      };
     }
   };
 
@@ -3575,19 +3658,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Universal Batch Import for Backups (Clientes, Serviços, OS, Vendas, Compras, Pagamentos, Estoque)
   const batchImportClients = (newClients: Omit<Client, 'id' | 'createdAt'>[], mode: 'append' | 'replace'): number => {
-    const createdClients: Client[] = newClients.map((c, idx) => ({
-      ...c,
-      customerType: c.customerType || 'varejo',
-      id: `cli-${Date.now()}-${idx}`,
-      createdAt: new Date().toISOString()
-    }));
+    const todayIso = new Date().toISOString().split('T')[0];
+    const baseTs = Date.now();
+    const createdClients: Client[] = newClients
+      .filter((c) => Boolean(c.name && c.name.trim()))
+      .map((c, idx) => {
+        const docDigits = String(c.document || '').replace(/\D/g, '');
+        const resolvedPersonType = c.personType || (docDigits.length === 14 ? 'PJ' : 'PF');
+        const hasAddr = Boolean(c.street || c.cep || c.city || c.neighborhood);
+        const addresses =
+          c.addresses && c.addresses.length > 0
+            ? c.addresses
+            : hasAddr
+            ? [
+                {
+                  id: `addr-batch-${baseTs}-${idx}`,
+                  title: resolvedPersonType === 'PJ' ? 'Sede Principal' : 'Residência',
+                  isDefault: true,
+                  cep: c.cep || '',
+                  street: c.street || '',
+                  number: c.number || '',
+                  neighborhood: c.neighborhood || '',
+                  city: c.city || '',
+                  state: c.state || ''
+                }
+              ]
+            : undefined;
+        return {
+          ...c,
+          name: c.name.trim(),
+          personType: resolvedPersonType,
+          customerType: c.customerType || 'varejo',
+          addresses,
+          id: `cli-${baseTs}-${idx}`,
+          createdAt: todayIso
+        };
+      });
+
+    if (createdClients.length === 0) return 0;
+
+    const previousSnapshot = clients;
     if (mode === 'replace') {
       setClients(createdClients);
     } else {
-      setClients(prev => [...prev, ...createdClients]);
+      setClients(prev => [...createdClients, ...prev]);
     }
-    createdClients.forEach(c => syncClientToCloud(c));
-    addAuditLog('Importação de Clientes', `${createdClients.length} clientes importados via backup (${mode === 'replace' ? 'substituição' : 'acréscimo'}).`);
+
+    if (apiConfig.isConfigured) {
+      runApiMutation(
+        () => erpApi.clients.batchCreate(createdClients, mode),
+        () => setClients(previousSnapshot)
+      );
+    } else {
+      createdClients.forEach(c => syncClientToCloud(c));
+    }
+
+    addAuditLog('Importação de Clientes', `${createdClients.length} clientes importados (${mode === 'replace' ? 'substituição' : 'acréscimo'}).`);
     return createdClients.length;
   };
 

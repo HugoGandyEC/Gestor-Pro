@@ -560,6 +560,15 @@ export const erpApi = {
       const res = await apiClient.post<unknown>('/clientes', payload);
       return unwrapItemPayload<Client>(res, payload);
     },
+    async batchCreate(
+      clients: Client[],
+      mode: 'append' | 'replace' = 'append'
+    ): Promise<{ importedCount: number; clients: Client[] }> {
+      return apiClient.post<{ importedCount: number; clients: Client[] }>('/clientes/lote', {
+        clients,
+        mode
+      });
+    },
     async update(id: string, payload: Partial<Client>): Promise<Client> {
       const res = await apiClient.put<unknown>(`/clientes/${encodeId(id)}`, payload);
       return unwrapItemPayload<Client>(res, payload as Client);
@@ -751,6 +760,22 @@ export const erpApi = {
     },
     async logout(): Promise<void> {
       await apiClient.post('/auth/logout');
+    },
+    async forgotPassword(identifier: string): Promise<{
+      success: boolean;
+      expiresInMinutes: number;
+      hasServerRecoveryKey: boolean;
+      message: string;
+    }> {
+      return apiClient.post('/auth/forgot-password', { identifier });
+    },
+    async resetPassword(payload: {
+      identifier: string;
+      code?: string;
+      recoveryKey?: string;
+      newPassword: string;
+    }): Promise<{ success: boolean; message: string }> {
+      return apiClient.post('/auth/reset-password', payload);
     }
   },
 
