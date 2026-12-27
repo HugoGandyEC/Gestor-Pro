@@ -40,11 +40,14 @@ import {
   CLIENT_CSV_TEMPLATE,
   type ClientDuplicatePolicy,
 } from '../../utils/clientCsvImport';
+import { CatalogExportMenu } from '../../components/CatalogExportMenu';
+import { exportClientsData } from '../../utils/catalogExportGenerators';
 
 export const ClientsView: React.FC = () => {
   const { 
     clients, 
     serviceOrders,
+    companySettings,
     addClient, 
     updateClient, 
     deleteClient, 
@@ -456,77 +459,6 @@ export const ClientsView: React.FC = () => {
     setIsClientModalOpen(false);
   };
 
-  const handleExportCsv = () => {
-    const headers = [
-      'ID', 
-      'Tipo_Pessoa',
-      'Tipo_Cliente',
-      'Razao_Social_Nome', 
-      'Nome_Fantasia', 
-      'CPF_CNPJ', 
-      'RG',
-      'Inscricao_Estadual',
-      'Contato_Responsavel',
-      'Email', 
-      'Telefone', 
-      'Telefone_Secundario',
-      'Qtd_Enderecos',
-      'Endereco_Principal_Titulo',
-      'Endereco_Principal_Logradouro', 
-      'Endereco_Principal_Numero', 
-      'Endereco_Principal_Bairro', 
-      'Endereco_Principal_Cidade', 
-      'Endereco_Principal_UF', 
-      'Data_Cadastro'
-    ];
-
-    const rows = clients.map(c => {
-      const safeDoc = c.document || '';
-      const isPj = c.personType === 'PJ' || safeDoc.replace(/\D/g, '').length === 14;
-      const primaryAddr = c.addresses?.find(a => a.isDefault) || c.addresses?.[0] || {
-        title: 'Principal',
-        street: c.street || '',
-        number: c.number || '',
-        neighborhood: c.neighborhood || '',
-        city: c.city || '',
-        state: c.state || ''
-      };
-
-      return [
-        c.id,
-        isPj ? 'PJ' : 'PF',
-        c.customerType === 'atacado' ? 'Atacado' : 'Varejo',
-        `"${(c.name || '').replace(/"/g, '""')}"`,
-        `"${(c.tradeName || '').replace(/"/g, '""')}"`,
-        safeDoc,
-        `"${(c.rg || '').replace(/"/g, '""')}"`,
-        `"${(c.stateRegistration || '').replace(/"/g, '""')}"`,
-        `"${(c.contactPerson || '').replace(/"/g, '""')}"`,
-        c.email || '',
-        c.phone || '',
-        c.secondaryPhone || '',
-        c.addresses ? c.addresses.length : 1,
-        `"${(primaryAddr.title || '').replace(/"/g, '""')}"`,
-        `"${(primaryAddr.street || '').replace(/"/g, '""')}"`,
-        primaryAddr.number || '',
-        `"${(primaryAddr.neighborhood || '').replace(/"/g, '""')}"`,
-        `"${(primaryAddr.city || '').replace(/"/g, '""')}"`,
-        primaryAddr.state || '',
-        c.createdAt || ''
-      ];
-    });
-
-    const csvData = '\uFEFF' + [headers.join(';'), ...rows.map(r => r.join(';'))].join('\n');
-    const blob = new Blob([csvData], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `clientes_enderecos_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
 
   const handleDownloadCsvTemplate = () => {
     const blob = new Blob(['\uFEFF' + CLIENT_CSV_TEMPLATE], { type: 'text/csv;charset=utf-8;' });
@@ -622,13 +554,12 @@ export const ClientsView: React.FC = () => {
             Importar CSV / Excel
           </button>
 
-          <button
-            onClick={handleExportCsv}
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#363739] bg-white border border-[#d8d8d8] rounded-lg hover:bg-[#f4f5f6] transition-colors shadow-2xs cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-[#707174]" />
-            Exportar CSV
-          </button>
+          <CatalogExportMenu
+            label="Exportar Clientes"
+            entityName="Clientes"
+            count={filteredClients.length}
+            onExport={(format) => exportClientsData(filteredClients, format, companySettings)}
+          />
 
           <button
             onClick={handleOpenAdd}

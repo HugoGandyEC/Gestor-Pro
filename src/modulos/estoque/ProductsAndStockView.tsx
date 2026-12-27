@@ -71,10 +71,13 @@ import {
   type ProductDuplicatePolicy,
   type ProductImportParseResult,
 } from '../../utils/productImportParser';
+import { CatalogExportMenu } from '../../components/CatalogExportMenu';
+import { exportProductsData } from '../../utils/catalogExportGenerators';
 
 export const ProductsAndStockView: React.FC = () => {
   const { 
     products, 
+    companySettings,
     stockMovements, 
     addProduct, 
     updateProduct, 
@@ -917,6 +920,13 @@ export const ProductsAndStockView: React.FC = () => {
             <Mail className="w-3.5 h-3.5 text-red-600" />
             <span>Buscar NF-e no Gmail</span>
           </button>
+
+          <CatalogExportMenu
+            label="Exportar Produtos"
+            entityName="Produtos"
+            count={filteredProducts.length}
+            onExport={(format) => exportProductsData(filteredProducts, format, companySettings)}
+          />
 
           <button
             onClick={() => setActiveTab('xml')}

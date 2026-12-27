@@ -34,6 +34,12 @@ import { RecordDetailModal } from '../../components/RecordDetailModal';
 import { ViewModeToggle, ViewMode } from '../../components/ViewModeToggle';
 import { useRowHoverTooltip } from '../../components/RowHoverTooltip';
 import { ProductPhotoThumb } from '../../components/ProductPhotoThumb';
+import { CatalogExportMenu } from '../../components/CatalogExportMenu';
+import {
+  exportClientsData,
+  exportProductsData,
+  exportServicesData
+} from '../../utils/catalogExportGenerators';
 import { 
   Client, 
   Supplier, 
@@ -97,6 +103,7 @@ export const MasterRegistrationsView: React.FC = () => {
     updateChecklistTemplate, 
     deleteChecklistTemplate,
     authUsers,
+    companySettings,
     lookupCep, 
     lookupCnpj 
   } = useApp();
@@ -321,22 +328,31 @@ export const MasterRegistrationsView: React.FC = () => {
         </div>
 
         {/* Quick Action Button */}
-        <div className="shrink-0">
+        <div className="shrink-0 flex items-center gap-2 flex-wrap">
           {activeSubTab === 'clients' && (
-            <button
-              onClick={() => {
-                setEditingClient(null);
-                setClientForm({
-                  customerType: 'varejo',
-                  name: '', tradeName: '', document: '', email: '', phone: '',
-                  cep: '', street: '', number: '', neighborhood: '', city: '', state: '', notes: ''
-                });
-                setIsClientModalOpen(true);
-              }}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs"
-            >
-              <Plus className="w-4 h-4" /> Novo Cliente
-            </button>
+            <>
+              <CatalogExportMenu
+                label="Exportar Clientes"
+                entityName="Clientes"
+                count={clients.length}
+                variant="dark"
+                onExport={(format) => exportClientsData(clients, format, companySettings)}
+              />
+              <button
+                onClick={() => {
+                  setEditingClient(null);
+                  setClientForm({
+                    customerType: 'varejo',
+                    name: '', tradeName: '', document: '', email: '', phone: '',
+                    cep: '', street: '', number: '', neighborhood: '', city: '', state: '', notes: ''
+                  });
+                  setIsClientModalOpen(true);
+                }}
+                className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" /> Novo Cliente
+              </button>
+            </>
           )}
           {activeSubTab === 'suppliers' && (
             <button
@@ -348,26 +364,35 @@ export const MasterRegistrationsView: React.FC = () => {
                 });
                 setIsSupplierModalOpen(true);
               }}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs"
+              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" /> Novo Fornecedor
             </button>
           )}
           {activeSubTab === 'products' && (
-            <button
-              onClick={() => {
-                setEditingProduct(null);
-                setProductForm({
-                  name: '', sku: '', category: '',
-                  ncm: '', costPrice: 0, retailPrice: 0, wholesalePrice: 0, currentStock: 0, minStock: 0, unit: 'UN',
-                  photos: []
-                });
-                setIsProductModalOpen(true);
-              }}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs"
-            >
-              <Plus className="w-4 h-4" /> Novo Produto
-            </button>
+            <>
+              <CatalogExportMenu
+                label="Exportar Produtos"
+                entityName="Produtos"
+                count={products.length}
+                variant="dark"
+                onExport={(format) => exportProductsData(products, format, companySettings)}
+              />
+              <button
+                onClick={() => {
+                  setEditingProduct(null);
+                  setProductForm({
+                    name: '', sku: '', category: '',
+                    ncm: '', costPrice: 0, retailPrice: 0, wholesalePrice: 0, currentStock: 0, minStock: 0, unit: 'UN',
+                    photos: []
+                  });
+                  setIsProductModalOpen(true);
+                }}
+                className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" /> Novo Produto
+              </button>
+            </>
           )}
           {activeSubTab === 'employees' && (
             <button
@@ -381,7 +406,7 @@ export const MasterRegistrationsView: React.FC = () => {
                 });
                 setIsEmployeeModalOpen(true);
               }}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs"
+              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" /> Novo Funcionário
             </button>
@@ -396,25 +421,34 @@ export const MasterRegistrationsView: React.FC = () => {
                 });
                 setIsVehicleModalOpen(true);
               }}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs"
+              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" /> Novo Veículo
             </button>
           )}
           {activeSubTab === 'services' && (
-            <button
-              onClick={() => {
-                setEditingService(null);
-                setServiceForm({
-                  code: '',
-                  name: '', category: '', defaultHours: 0, standardPrice: 0, minPrice: 0
-                });
-                setIsServiceModalOpen(true);
-              }}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs"
-            >
-              <Plus className="w-4 h-4" /> Novo Serviço
-            </button>
+            <>
+              <CatalogExportMenu
+                label="Exportar Serviços"
+                entityName="Serviços"
+                count={serviceCatalog.length}
+                variant="dark"
+                onExport={(format) => exportServicesData(serviceCatalog, format, companySettings)}
+              />
+              <button
+                onClick={() => {
+                  setEditingService(null);
+                  setServiceForm({
+                    code: '',
+                    name: '', category: '', defaultHours: 0, standardPrice: 0, minPrice: 0
+                  });
+                  setIsServiceModalOpen(true);
+                }}
+                className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" /> Novo Serviço
+              </button>
+            </>
           )}
           {activeSubTab === 'checklists' && (
             <button

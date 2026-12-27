@@ -56,6 +56,12 @@ import {
   parseJsonToTable,
   parseSqlDumpToTable,
 } from '../../utils/productImportParser';
+import {
+  exportClientsData,
+  exportProductsData,
+  exportServicesData,
+  type CatalogExportFormat
+} from '../../utils/catalogExportGenerators';
 
 export type ImportEntity = 
   | 'clients' 
@@ -694,6 +700,10 @@ export const UniversalDataImportView: React.FC = () => {
     batchImportSuppliers,
     batchImportPayments,
     batchImportProducts,
+    clients,
+    products,
+    serviceCatalog,
+    companySettings,
     employees,
     vehicles
   } = useApp();
@@ -1444,6 +1454,105 @@ export const UniversalDataImportView: React.FC = () => {
               </button>
             ))}
           </div>
+        </div>
+      </div>
+
+      {/* Exportação Direta de Cadastros Atuais (Clientes, Produtos e Serviços) */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Download className="w-4 h-4 text-emerald-700" />
+              Exportar Dados Cadastrados do Sistema
+            </h2>
+            <p className="text-xs text-slate-500">
+              Baixe sua base atual de Clientes, Produtos e Serviços em PDF, Excel (.xlsx) ou CSV (.csv).
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {[
+            {
+              key: 'clients',
+              title: 'Clientes',
+              count: clients.length,
+              icon: Users,
+              accent: 'bg-blue-50 text-blue-700 border-blue-200',
+              onExport: (fmt: CatalogExportFormat) => exportClientsData(clients, fmt, companySettings)
+            },
+            {
+              key: 'products',
+              title: 'Produtos & Estoque',
+              count: products.length,
+              icon: Package,
+              accent: 'bg-amber-50 text-amber-800 border-amber-200',
+              onExport: (fmt: CatalogExportFormat) => exportProductsData(products, fmt, companySettings)
+            },
+            {
+              key: 'services',
+              title: 'Serviços Tabelados',
+              count: serviceCatalog.length,
+              icon: Wrench,
+              accent: 'bg-purple-50 text-purple-700 border-purple-200',
+              onExport: (fmt: CatalogExportFormat) => exportServicesData(serviceCatalog, fmt, companySettings)
+            }
+          ].map(card => {
+            const CardIcon = card.icon;
+            return (
+              <div
+                key={card.key}
+                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-col justify-between gap-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className={`p-2 rounded-lg border ${card.accent} shrink-0`}>
+                      <CardIcon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-bold text-xs text-slate-900 truncate">{card.title}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {card.count} {card.count === 1 ? 'registro' : 'registros'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={card.count === 0}
+                    onClick={() => void card.onExport('pdf')}
+                    className="px-2 py-1.5 rounded-lg text-[11px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                    title={`Exportar ${card.title} em PDF`}
+                  >
+                    <FileText className="w-3 h-3" />
+                    PDF
+                  </button>
+                  <button
+                    type="button"
+                    disabled={card.count === 0}
+                    onClick={() => void card.onExport('xlsx')}
+                    className="px-2 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                    title={`Exportar ${card.title} em Excel (.xlsx)`}
+                  >
+                    <FileSpreadsheet className="w-3 h-3" />
+                    Excel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={card.count === 0}
+                    onClick={() => void card.onExport('csv')}
+                    className="px-2 py-1.5 rounded-lg text-[11px] font-bold bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                    title={`Exportar ${card.title} em CSV`}
+                  >
+                    <Table className="w-3 h-3" />
+                    CSV
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 
