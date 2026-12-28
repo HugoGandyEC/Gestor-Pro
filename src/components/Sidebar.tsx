@@ -198,7 +198,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: UserCheck,
           badge: openTicketsCount > 0 ? `${openTicketsCount}` : null,
           highlight: true,
-          roles: ['admin', 'colaborador', 'cliente']
+          roles: ['cliente']
         }
       ]
     },

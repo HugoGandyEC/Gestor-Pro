@@ -135,12 +135,14 @@ const MainLayout: React.FC = () => {
   React.useEffect(() => {
     if (currentRole === 'cliente' && modulosEstado.customerPortal) {
       handleSetActiveTab('customerPortal');
-    } else if (currentRole === 'tecnico' && (activeTab === 'sales' || activeTab === 'customerPortal' || activeTab === 'configuracoes') && modulosEstado.orders) {
+    } else if (currentRole !== 'cliente' && activeTab === 'customerPortal') {
+      handleSetActiveTab(modulosEstado.dashboard ? 'dashboard' : getPrimeiroModuloAtivo());
+    } else if (currentRole === 'tecnico' && (activeTab === 'sales' || activeTab === 'configuracoes') && modulosEstado.orders) {
       handleSetActiveTab('orders');
     } else if (currentRole === 'contador' && (activeTab === 'orders' || activeTab === 'fleet' || activeTab === 'configuracoes') && modulosEstado.accounting) {
       handleSetActiveTab('accounting');
     }
-  }, [currentRole, handleSetActiveTab, modulosEstado.customerPortal, modulosEstado.orders, modulosEstado.accounting]);
+  }, [currentRole, activeTab, handleSetActiveTab, modulosEstado.customerPortal, modulosEstado.dashboard, modulosEstado.orders, modulosEstado.accounting]);
 
   const renderCurrentView = () => {
     const current: ActiveTab = modulosEstado[activeTab] ? activeTab : getPrimeiroModuloAtivo();

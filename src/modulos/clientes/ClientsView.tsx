@@ -25,7 +25,8 @@ import {
   Copy,
   Info,
   Calendar,
-  X
+  X,
+  BarChart3
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { Client, ClientAddress } from '../../types';
@@ -42,6 +43,7 @@ import {
 } from '../../utils/clientCsvImport';
 import { CatalogExportMenu } from '../../components/CatalogExportMenu';
 import { exportClientsData } from '../../utils/catalogExportGenerators';
+import { ClientDetailedHistoryPanel } from './ClientDetailedHistoryPanel';
 
 export const ClientsView: React.FC = () => {
   const { 
@@ -60,7 +62,14 @@ export const ClientsView: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState<'all' | 'pj' | 'pf'>('all');
   const [commercialFilter, setCommercialFilter] = useState<'all' | 'varejo' | 'atacado'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [activeSection, setActiveSection] = useState<'directory' | 'history'>('directory');
+  const [historyClientId, setHistoryClientId] = useState<string | 'all'>('all');
   const { showTooltip, hideTooltip, tooltipElement } = useRowHoverTooltip();
+
+  const handleOpenClientHistory = (clientId: string | 'all') => {
+    setHistoryClientId(clientId);
+    setActiveSection('history');
+  };
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
@@ -571,6 +580,41 @@ export const ClientsView: React.FC = () => {
         </div>
       </div>
 
+      {/* Menu da Aba de Clientes: Cadastro vs Histórico Detalhado */}
+      <div className="flex items-center gap-2 border-b border-[#d8d8d8] pb-2 flex-wrap">
+        <button
+          type="button"
+          onClick={() => setActiveSection('directory')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+            activeSection === 'directory'
+              ? 'bg-[#53383e] text-white shadow-xs'
+              : 'text-[#363739] hover:bg-[#d8d8d8]/50'
+          }`}
+        >
+          <UserSquare2 className="w-3.5 h-3.5" />
+          <span>Cadastro de Clientes ({clients.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSection('history')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+            activeSection === 'history'
+              ? 'bg-[#53383e] text-white shadow-xs'
+              : 'text-[#363739] hover:bg-[#d8d8d8]/50'
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          <span>Histórico Detalhado (OS, Lucro, Custos, Garantias & Financeiro)</span>
+        </button>
+      </div>
+
+      {activeSection === 'history' ? (
+        <ClientDetailedHistoryPanel
+          selectedClientId={historyClientId}
+          onSelectClientId={setHistoryClientId}
+        />
+      ) : (
+      <>
       {/* Filters and Search Bar */}
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs space-y-3">
         <div className="flex flex-col md:flex-row gap-3 justify-between items-center">
@@ -745,6 +789,14 @@ export const ClientsView: React.FC = () => {
                         <div className="inline-flex items-center justify-end gap-1">
                           <button
                             type="button"
+                            onClick={() => handleOpenClientHistory(client.id)}
+                            className="p-1.5 text-[#53383e] hover:bg-[#f6eff1] rounded-md transition-colors cursor-pointer"
+                            title="Abrir Histórico Detalhado (OS, Lucro, Custos, Garantias e Financeiro)"
+                          >
+                            <BarChart3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setDetailClient(client)}
                             className="list-plus-btn"
                             title="Abrir todos os dados do cliente"
@@ -884,6 +936,14 @@ export const ClientsView: React.FC = () => {
                       )}
                       <button
                         type="button"
+                        onClick={() => handleOpenClientHistory(client.id)}
+                        className="p-1.5 text-[#53383e] hover:bg-[#f6eff1] rounded-md transition-colors cursor-pointer"
+                        title="Abrir Histórico Detalhado (OS, Lucro, Custos, Garantias e Financeiro)"
+                      >
+                        <BarChart3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleOpenEdit(client)}
                         className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors cursor-pointer"
                         title="Editar Cadastro"
@@ -920,6 +980,8 @@ export const ClientsView: React.FC = () => {
           itemName="clientes cadastrados"
         />
       </div>
+      </>
+      )}
 
       {tooltipElement}
 
@@ -1027,6 +1089,17 @@ export const ClientsView: React.FC = () => {
                     <span>Endereços</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailClient(null);
+                    handleOpenClientHistory(c.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#53383e] bg-[#f6eff1] hover:bg-[#ebdde1] border border-[#d8c4ca] rounded-lg cursor-pointer"
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  <span>Histórico Completo</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {

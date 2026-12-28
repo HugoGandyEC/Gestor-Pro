@@ -24,10 +24,12 @@ import {
   Copy,
   Database,
   UserCog,
-  X
+  X,
+  BarChart3
 } from 'lucide-react';
 import { useApp, formatBRL, formatDateBR } from '../../context/AppContext';
 import { UniversalDataImportView } from './UniversalDataImportView';
+import { ClientDetailedHistoryPanel } from '../clientes/ClientDetailedHistoryPanel';
 import { UsersManagementPanel } from '../../components/UsersManagementPanel';
 import { LiveSearchInput, LiveSearchOption } from '../../components/LiveSearchInput';
 import { RecordDetailModal } from '../../components/RecordDetailModal';
@@ -109,6 +111,8 @@ export const MasterRegistrationsView: React.FC = () => {
   } = useApp();
 
   const [activeSubTab, setActiveSubTab] = useState<RegistrationTab>('clients');
+  const [clientSectionView, setClientSectionView] = useState<'list' | 'history'>('list');
+  const [selectedHistoryClientId, setSelectedHistoryClientId] = useState<string | 'all'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [clientTypeFilter, setClientTypeFilter] = useState<'todos' | 'varejo' | 'atacado'>('todos');
@@ -331,6 +335,20 @@ export const MasterRegistrationsView: React.FC = () => {
         <div className="shrink-0 flex items-center gap-2 flex-wrap">
           {activeSubTab === 'clients' && (
             <>
+              <button
+                type="button"
+                onClick={() =>
+                  setClientSectionView(prev => (prev === 'history' ? 'list' : 'history'))
+                }
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer border ${
+                  clientSectionView === 'history'
+                    ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-300'
+                    : 'bg-white/15 hover:bg-white/25 text-white border-white/25'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>{clientSectionView === 'history' ? 'Voltar para Lista' : 'Histórico OS & Financeiro'}</span>
+              </button>
               <CatalogExportMenu
                 label="Exportar Clientes"
                 entityName="Clientes"
@@ -674,7 +692,14 @@ export const MasterRegistrationsView: React.FC = () => {
       )}
 
       {/* SUB-TAB 1: CLIENTES */}
-      {activeSubTab === 'clients' && (() => {
+      {activeSubTab === 'clients' && clientSectionView === 'history' && (
+        <ClientDetailedHistoryPanel
+          selectedClientId={selectedHistoryClientId}
+          onSelectClientId={setSelectedHistoryClientId}
+        />
+      )}
+
+      {activeSubTab === 'clients' && clientSectionView === 'list' && (() => {
         const filteredClients = clients.filter(c => {
           const matchesSearch =
             c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -728,6 +753,17 @@ export const MasterRegistrationsView: React.FC = () => {
                         <td className="text-slate-600">{client.city}/{client.state}</td>
                         <td className="text-right">
                           <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedHistoryClientId(client.id);
+                                setClientSectionView('history');
+                              }}
+                              className="p-1.5 text-[#53383e] hover:bg-[#f6eff1] rounded cursor-pointer"
+                              title="Ver histórico detalhado (OS, lucro, custos, garantias e financeiro)"
+                            >
+                              <BarChart3 className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => setDetailTarget({ kind: 'client', data: client })}
