@@ -613,6 +613,44 @@ export interface PartItem {
   price: number; // Preço de venda
   quantity: number;
   unit?: string;
+  notes?: string;
+}
+
+export interface ServiceMaterialTemplateItem {
+  id: string;
+  productId: string;
+  productName: string;
+  unit: string;
+  quantity: number;
+  notes?: string;
+}
+
+export interface ClientMaterialListItem {
+  id: string;
+  productId?: string;
+  name: string;
+  unit: string;
+  quantity: number;
+  unitPrice: number;
+  notes?: string;
+}
+
+export interface ServiceOrderClientMaterialList {
+  id: string;
+  serviceId?: string;
+  serviceName: string;
+  createdAt: string;
+  hidePrices: boolean;
+  items: ClientMaterialListItem[];
+}
+
+export interface LinkedServiceOrderSaleRef {
+  saleId: string;
+  saleCode: string;
+  serviceName: string;
+  createdAt: string;
+  total: number;
+  itemsCount: number;
 }
 
 export interface ChecklistItem {
@@ -693,6 +731,10 @@ export interface ServiceOrder {
   settledInPdvAt?: string;
   pdvSessionId?: string;
 
+  // Listas de materiais para compra externa pelo cliente e vendas avulsas vinculadas
+  clientMaterialLists?: ServiceOrderClientMaterialList[];
+  linkedMaterialSales?: LinkedServiceOrderSaleRef[];
+
   notes?: string;
 }
 
@@ -730,6 +772,8 @@ export interface DirectSale {
   sentToPdvAt?: string;
   settledInPdvAt?: string;
   pdvSessionId?: string;
+  linkedServiceOrderId?: string;
+  linkedServiceOrderCode?: string;
 }
 
 // ============================================================================
@@ -926,6 +970,7 @@ export interface ServiceCatalogItem {
   defaultHours: number;
   standardPrice: number;
   minPrice: number;
+  defaultMaterials?: ServiceMaterialTemplateItem[];
 }
 
 export interface ChecklistTemplate {

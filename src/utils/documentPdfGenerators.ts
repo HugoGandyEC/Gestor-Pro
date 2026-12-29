@@ -7,6 +7,7 @@ import {
   EmployeeProfitabilityReport,
   PaymentMethod,
   ServiceOrder,
+  ServiceOrderClientMaterialList,
   Vehicle,
   WarrantyPolicy
 } from '../types';
@@ -1159,3 +1160,254 @@ export async function downloadProfitabilityReportPdf(params: {
   const fileName = buildDocumentFileName('Relatorio-Lucratividade', selectedMonthYear);
   doc.save(`${fileName}.pdf`);
 }
+
+export function buildClientMaterialListWhatsAppText(params: {
+  company: CompanySettings;
+  list: ServiceOrderClientMaterialList;
+  osCode?: string;
+  clientName?: string;
+  hidePrices?: boolean;
+}): string {
+  const { company, list, osCode, clientName } = params;
+  const hidePrices = params.hidePrices ?? list.hidePrices;
+  const companyTitle = company.tradeName || company.companyName || 'FIRE GESTÃO';
+
+  const lines: string[] = [];
+  lines.push(`*LISTA DE MATERIAIS PARA COMPRA*`);
+  lines.push(`*${companyTitle}*`);
+  if (osCode) lines.push(`OS: *${osCode}*`);
+  if (clientName) lines.push(`Cliente: ${clientName}`);
+  lines.push(`Serviço: ${list.serviceName}`);
+  lines.push(`Data: ${formatDateBR(list.createdAt)}`);
+  lines.push('');
+  lines.push('*Itens necessários:*');
+
+  let estimatedTotal = 0;
+  list.items.forEach((item, index) => {
+    const qty = Number(item.quantity || 0);
+    const unit = item.unit || 'UN';
+    const lineTotal = qty * Number(item.unitPrice || 0);
+    estimatedTotal += lineTotal;
+
+    const pricePart = hidePrices
+      ? ''
+      : ` — Ref.: ${formatBRL(item.unitPrice)}/${unit} (Subtotal: ${formatBRL(lineTotal)})`;
+    lines.push(`${index + 1}. *${qty} ${unit}* — ${item.name}${pricePart}`);
+    if (item.notes && item.notes.trim()) {
+      lines.push(`   ↳ Especificação: ${item.notes.trim()}`);
+    }
+  });
+
+  if (!hidePrices && estimatedTotal > 0) {
+    lines.push('');
+    lines.push(`*Estimativa de referência:* ${formatBRL(estimatedTotal)}`);
+  }
+
+  lines.push('');
+  lines.push('_Obs.: Lista gerada para aquisição externa pelo cliente. Em caso de dúvida sobre especificações técnicas, fale com nossa equipe._');
+  if (company.phone) {
+    lines.push(`Contato: ${company.phone}`);
+  }
+
+  return lines.join('\n');
+}
+
+export async function downloadClientMaterialListPdf(params: {
+  company: CompanySettings;
+  list: ServiceOrderClientMaterialList;
+  osCode?: string;
+  clientName?: string;
+  clientDocument?: string;
+  clientPhone?: string;
+  clientAddress?: string;
+  hidePrices?: boolean;
+}): Promise<void> {
+  const { company, list, osCode, clientName, clientDocument, clientPhone, clientAddress } = params;
+  const hidePrices = params.hidePrices ?? list.hidePrices;
+  const logoDataUrl = await resolveImageDataUrl(company.logoUrl);
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 14;
+  const contentWidth = pageWidth - marginX * 2;
+
+  let cursorY = drawStandardHeader({
+    doc,
+    company,
+    logoDataUrl,
+    badgeLabel: 'LISTA DE MATERIAIS',
+    docNumberLine: osCode ? `REF. ${osCode}` : 'COMPRA EXTERNA',
+    subLabel: `Emissão: ${formatDateBR(list.createdAt)}`,
+    marginX,
+    startY: 12
+  });
+
+  // Client & Service info box
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(marginX, cursorY, contentWidth, 24, 2, 2, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('DADOS DO ATENDIMENTO / SERVIÇO VINCULADO', marginX + 3, cursorY + 5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Cliente: ${clientName || 'Não informado'}`, marginX + 3, cursorY + 10.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(51, 65, 85);
+  const subDetails = [
+    clientDocument ? `CPF/CNPJ: ${clientDocument}` : '',
+    clientPhone ? `Tel: ${clientPhone}` : '',
+    osCode ? `Ordem de Serviço: ${osCode}` : ''
+  ]
+    .filter(Boolean)
+    .join('   |   ');
+  if (subDetails) {
+    doc.text(subDetails, marginX + 3, cursorY + 15.2);
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(83, 56, 62);
+  doc.text(`Serviço: ${list.serviceName}`, marginX + 3, cursorY + 20.5);
+
+  if (clientAddress) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    const addrShort = clientAddress.length > 75 ? `${clientAddress.slice(0, 72)}...` : clientAddress;
+    doc.text(addrShort, pageWidth - marginX - 3, cursorY + 20.5, { align: 'right' });
+  }
+
+  cursorY += 29;
+
+  // Subtitle notice
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    'Relação técnica de materiais e insumos recomendados para execução do serviço acima (compra externa pelo cliente).',
+    marginX,
+    cursorY
+  );
+  cursorY += 4;
+
+  const estimatedTotal = list.items.reduce(
+    (sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0),
+    0
+  );
+
+  const head = hidePrices
+    ? [['#', 'MATERIAL / DESCRIÇÃO TÉCNICA', 'UNID.', 'QTD.', 'CHECK']]
+    : [['#', 'MATERIAL / DESCRIÇÃO TÉCNICA', 'UNID.', 'QTD.', 'REF. UNIT.', 'SUBTOTAL']];
+
+  const body = list.items.map((item, idx) => {
+    const descLines = [item.name];
+    if (item.notes && item.notes.trim()) {
+      descLines.push(`Especificação: ${item.notes.trim()}`);
+    }
+    const qty = Number(item.quantity || 0);
+    const unit = item.unit || 'UN';
+    if (hidePrices) {
+      return [String(idx + 1), descLines.join('\n'), unit, String(qty), '[   ]'];
+    }
+    const lineTotal = qty * Number(item.unitPrice || 0);
+    return [
+      String(idx + 1),
+      descLines.join('\n'),
+      unit,
+      String(qty),
+      formatBRL(item.unitPrice),
+      formatBRL(lineTotal)
+    ];
+  });
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { left: marginX, right: marginX },
+    head,
+    body,
+    theme: 'grid',
+    styles: {
+      fontSize: 8.5,
+      cellPadding: 3,
+      textColor: [15, 23, 42],
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2
+    },
+    headStyles: {
+      fillColor: [83, 56, 62],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 8
+    },
+    columnStyles: hidePrices
+      ? {
+          0: { halign: 'center', cellWidth: 10 },
+          1: { cellWidth: 'auto' },
+          2: { halign: 'center', cellWidth: 18 },
+          3: { halign: 'center', cellWidth: 18, fontStyle: 'bold' },
+          4: { halign: 'center', cellWidth: 18 }
+        }
+      : {
+          0: { halign: 'center', cellWidth: 10 },
+          1: { cellWidth: 'auto' },
+          2: { halign: 'center', cellWidth: 16 },
+          3: { halign: 'center', cellWidth: 16, fontStyle: 'bold' },
+          4: { halign: 'right', cellWidth: 26 },
+          5: { halign: 'right', cellWidth: 28, fontStyle: 'bold' }
+        }
+  });
+
+  const finalY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? cursorY + 20;
+  let noteY = finalY + 6;
+
+  if (!hidePrices && estimatedTotal > 0) {
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(pageWidth - marginX - 72, noteY, 72, 10, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Estimativa de Referência:', pageWidth - marginX - 69, noteY + 6.3);
+    doc.setTextColor(83, 56, 62);
+    doc.text(formatBRL(estimatedTotal), pageWidth - marginX - 3, noteY + 6.3, { align: 'right' });
+    noteY += 15;
+  }
+
+  if (noteY < pageHeight - 28) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      'Nota: Esta lista refere-se exclusivamente a materiais a serem adquiridos pelo cliente fora da empresa e não compõe cobrança nem baixa de estoque na Ordem de Serviço.',
+      marginX,
+      noteY,
+      { maxWidth: contentWidth }
+    );
+  }
+
+  // Footer
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(148, 163, 184);
+    doc.text(
+      `${company.tradeName || company.companyName || 'FIRE GESTÃO'} · Lista de Materiais para o Cliente`,
+      marginX,
+      pageHeight - 8
+    );
+    doc.text(`Página ${p} de ${totalPages}`, pageWidth - marginX, pageHeight - 8, { align: 'right' });
+  }
+
+  const refCode = osCode ? osCode.replace(/^OS[-_\s]*/i, '') : 'Avulsa';
+  const fileName = buildDocumentFileName('Lista-Materiais-OS', refCode);
+  doc.save(`${fileName}.pdf`);
+}
+

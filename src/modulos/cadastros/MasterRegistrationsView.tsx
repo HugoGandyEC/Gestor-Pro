@@ -50,6 +50,7 @@ import {
   EmployeeRemunerationType,
   Vehicle, 
   ServiceCatalogItem, 
+  ServiceMaterialTemplateItem,
   ChecklistTemplate,
   ChecklistItem
 } from '../../types';
@@ -230,14 +231,29 @@ export const MasterRegistrationsView: React.FC = () => {
   });
 
   // Service form state
-  const [serviceForm, setServiceForm] = useState({
+  const [serviceForm, setServiceForm] = useState<{
+    code: string;
+    name: string;
+    category: string;
+    defaultHours: number;
+    standardPrice: number;
+    minPrice: number;
+    defaultMaterials: ServiceMaterialTemplateItem[];
+  }>({
     code: '',
     name: '',
     category: '',
     defaultHours: 0,
     standardPrice: 0,
-    minPrice: 0
+    minPrice: 0,
+    defaultMaterials: []
   });
+
+  // Service default material picker state
+  const [serviceMatSearch, setServiceMatSearch] = useState('');
+  const [serviceMatProductId, setServiceMatProductId] = useState('');
+  const [serviceMatQty, setServiceMatQty] = useState<number>(1);
+  const [serviceMatNotes, setServiceMatNotes] = useState('');
 
   // Checklist form state
   const [checklistForm, setChecklistForm] = useState<{
@@ -458,8 +474,17 @@ export const MasterRegistrationsView: React.FC = () => {
                   setEditingService(null);
                   setServiceForm({
                     code: '',
-                    name: '', category: '', defaultHours: 0, standardPrice: 0, minPrice: 0
+                    name: '',
+                    category: '',
+                    defaultHours: 0,
+                    standardPrice: 0,
+                    minPrice: 0,
+                    defaultMaterials: []
                   });
+                  setServiceMatSearch('');
+                  setServiceMatProductId('');
+                  setServiceMatQty(1);
+                  setServiceMatNotes('');
                   setIsServiceModalOpen(true);
                 }}
                 className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition-colors shadow-xs cursor-pointer"
@@ -1705,7 +1730,21 @@ export const MasterRegistrationsView: React.FC = () => {
                       onMouseLeave={hideTooltip}
                     >
                       <td className="font-mono text-slate-600 tabular-nums">{service.code}</td>
-                      <td className="font-semibold text-slate-900">{service.name}</td>
+                      <td className="font-semibold text-slate-900">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span>{service.name}</span>
+                          {service.defaultMaterials && service.defaultMaterials.length > 0 && (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#53383e]/10 text-[#53383e] text-[10px] font-semibold"
+                              title="Possui lista de materiais padrão vinculada"
+                            >
+                              <Package className="w-2.5 h-2.5" />
+                              {service.defaultMaterials.length}{' '}
+                              {service.defaultMaterials.length === 1 ? 'material' : 'materiais'}
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="text-center font-mono text-slate-700 tabular-nums">{service.defaultHours} h</td>
                       <td className="text-right font-mono font-bold text-blue-700 tabular-nums">{formatBRL(service.standardPrice)}</td>
                       <td className="text-right">
@@ -1729,8 +1768,13 @@ export const MasterRegistrationsView: React.FC = () => {
                                 category: service.category,
                                 defaultHours: service.defaultHours,
                                 standardPrice: service.standardPrice,
-                                minPrice: service.minPrice
+                                minPrice: service.minPrice,
+                                defaultMaterials: service.defaultMaterials ? service.defaultMaterials.map(m => ({ ...m })) : []
                               });
+                              setServiceMatSearch('');
+                              setServiceMatProductId('');
+                              setServiceMatQty(1);
+                              setServiceMatNotes('');
                               setIsServiceModalOpen(true);
                             }}
                             className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded cursor-pointer"
@@ -1779,6 +1823,13 @@ export const MasterRegistrationsView: React.FC = () => {
                   <div className="text-xs text-slate-600 font-mono tabular-nums">
                     Tempo: {service.defaultHours}h · Padrão: <strong className="text-blue-700">{formatBRL(service.standardPrice)}</strong> · Mín.: {formatBRL(service.minPrice)}
                   </div>
+                  {service.defaultMaterials && service.defaultMaterials.length > 0 && (
+                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#53383e]/10 text-[#53383e] text-[10px] font-semibold">
+                      <Package className="w-3 h-3" />
+                      Checklist: {service.defaultMaterials.length}{' '}
+                      {service.defaultMaterials.length === 1 ? 'material vinculado' : 'materiais vinculados'}
+                    </div>
+                  )}
                 </div>
                 <div className="pt-2.5 border-t border-slate-100 flex items-center justify-end gap-1">
                   <button
@@ -1791,8 +1842,13 @@ export const MasterRegistrationsView: React.FC = () => {
                         category: service.category,
                         defaultHours: service.defaultHours,
                         standardPrice: service.standardPrice,
-                        minPrice: service.minPrice
+                        minPrice: service.minPrice,
+                        defaultMaterials: service.defaultMaterials ? service.defaultMaterials.map(m => ({ ...m })) : []
                       });
+                      setServiceMatSearch('');
+                      setServiceMatProductId('');
+                      setServiceMatQty(1);
+                      setServiceMatNotes('');
                       setIsServiceModalOpen(true);
                     }}
                     className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded cursor-pointer"
@@ -2930,12 +2986,21 @@ export const MasterRegistrationsView: React.FC = () => {
       {/* SERVICE MODAL */}
       {isServiceModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-200 mb-4">
-              <h3 className="text-lg font-bold text-slate-900">
-                {editingService ? 'Editar Serviço Tabelado' : 'Cadastrar Serviço'}
-              </h3>
-              <button onClick={() => setIsServiceModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  {editingService ? 'Editar Serviço Tabelado' : 'Cadastrar Serviço'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Defina preço, tempo estimado e opcionalmente os materiais padrão sugeridos na OS.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsServiceModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -2943,14 +3008,20 @@ export const MasterRegistrationsView: React.FC = () => {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                const payload = {
+                  ...serviceForm,
+                  defaultMaterials: serviceForm.defaultMaterials.filter(
+                    m => m.productId && Number(m.quantity) > 0
+                  )
+                };
                 if (editingService) {
-                  updateServiceCatalogItem(editingService.id, serviceForm);
+                  updateServiceCatalogItem(editingService.id, payload);
                 } else {
-                  addServiceCatalogItem(serviceForm);
+                  addServiceCatalogItem(payload);
                 }
                 setIsServiceModalOpen(false);
               }}
-              className="space-y-4"
+              className="flex-1 overflow-y-auto px-6 py-4 space-y-4"
             >
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Descrição do Serviço / Mão de Obra *</label>
@@ -3017,17 +3088,221 @@ export const MasterRegistrationsView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-4 border-t border-slate-200">
+              {/* LISTA DE MATERIAIS PADRÃO / CHECKLIST (OPCIONAL) */}
+              <div className="pt-3 border-t border-slate-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-[#53383e] uppercase tracking-wider flex items-center gap-1.5">
+                      <Package className="w-3.5 h-3.5" />
+                      Lista de Materiais Padrão / Checklist (Opcional)
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Ao inserir este serviço em uma OS, o sistema sugerirá automaticamente estes materiais.
+                    </p>
+                  </div>
+                  {serviceForm.defaultMaterials.length > 0 && (
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[#53383e]/10 text-[#53383e] shrink-0">
+                      {serviceForm.defaultMaterials.length}{' '}
+                      {serviceForm.defaultMaterials.length === 1 ? 'item' : 'itens'}
+                    </span>
+                  )}
+                </div>
+
+                {/* Picker para vincular produto do estoque */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                    <div className="sm:col-span-6">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Produto / Insumo do Estoque
+                      </label>
+                      <LiveSearchInput<Product>
+                        placeholder="Buscar produto por nome ou código..."
+                        value={serviceMatSearch}
+                        minChars={1}
+                        maxResults={15}
+                        onChange={(val) => {
+                          setServiceMatSearch(val);
+                          if (!val.trim()) setServiceMatProductId('');
+                        }}
+                        getOptions={(query): LiveSearchOption<Product>[] => {
+                          const q = query.trim().toLowerCase();
+                          return products
+                            .filter(
+                              p =>
+                                p.name.toLowerCase().includes(q) ||
+                                (p.code || '').toLowerCase().includes(q) ||
+                                (p.sku || '').toLowerCase().includes(q) ||
+                                (p.category || '').toLowerCase().includes(q)
+                            )
+                            .map((p) => ({
+                              id: p.id,
+                              title: p.name,
+                              subtitle: `${p.code || p.sku || 'S/C'} · Estoque: ${p.currentStock} ${p.unit || 'UN'}`,
+                              priceText: formatBRL(p.retailPrice || 0),
+                              data: p
+                            }));
+                        }}
+                        onSelect={(opt) => {
+                          setServiceMatProductId(opt.id);
+                          setServiceMatSearch(opt.title);
+                        }}
+                        emptyLabel="Nenhum produto encontrado no estoque."
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Qtd. Sugerida</label>
+                      <input
+                        type="number"
+                        min={0.1}
+                        step="any"
+                        value={serviceMatQty}
+                        onChange={(e) => setServiceMatQty(Math.max(0.1, parseFloat(e.target.value) || 1))}
+                        className="w-full px-2.5 py-2 border border-slate-200 bg-white rounded-lg text-xs font-mono text-center"
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Observação Técnica</label>
+                      <input
+                        type="text"
+                        value={serviceMatNotes}
+                        onChange={(e) => setServiceMatNotes(e.target.value)}
+                        placeholder="Ex: Bitola 25mm, cobre..."
+                        className="w-full px-2.5 py-2 border border-slate-200 bg-white rounded-lg text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={!serviceMatProductId}
+                      onClick={() => {
+                        const prod = products.find(p => p.id === serviceMatProductId);
+                        if (!prod) return;
+                        const existsIdx = serviceForm.defaultMaterials.findIndex(m => m.productId === prod.id);
+                        if (existsIdx >= 0) {
+                          const updated = [...serviceForm.defaultMaterials];
+                          updated[existsIdx] = {
+                            ...updated[existsIdx],
+                            quantity: Number(updated[existsIdx].quantity) + Number(serviceMatQty || 1),
+                            notes: serviceMatNotes.trim() || updated[existsIdx].notes
+                          };
+                          setServiceForm({ ...serviceForm, defaultMaterials: updated });
+                        } else {
+                          const newItem: ServiceMaterialTemplateItem = {
+                            id: `smat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            productId: prod.id,
+                            productName: prod.name,
+                            unit: prod.unit || 'UN',
+                            quantity: Number(serviceMatQty || 1),
+                            notes: serviceMatNotes.trim() || undefined
+                          };
+                          setServiceForm({
+                            ...serviceForm,
+                            defaultMaterials: [...serviceForm.defaultMaterials, newItem]
+                          });
+                        }
+                        setServiceMatProductId('');
+                        setServiceMatSearch('');
+                        setServiceMatQty(1);
+                        setServiceMatNotes('');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#53383e] hover:bg-[#3f292e] disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Vincular Material
+                    </button>
+                  </div>
+                </div>
+
+                {/* Lista de materiais vinculados */}
+                {serviceForm.defaultMaterials.length === 0 ? (
+                  <div className="text-center py-4 px-3 border border-dashed border-slate-200 rounded-xl text-xs text-slate-400">
+                    Nenhum material padrão vinculado. Você pode deixar vazio se este serviço não exigir insumos fixos.
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                    {serviceForm.defaultMaterials.map((mat) => {
+                      const stockProd = products.find(p => p.id === mat.productId);
+                      return (
+                        <div
+                          key={mat.id}
+                          className="flex flex-col sm:flex-row sm:items-center gap-2 p-2.5 bg-white border border-slate-200 rounded-lg"
+                        >
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-semibold text-slate-900 truncate">
+                              {stockProd?.name || mat.productName}
+                            </p>
+                            <p className="text-[10px] text-slate-500">
+                              Unid.: {stockProd?.unit || mat.unit} · Estoque atual:{' '}
+                              <span className="font-mono font-semibold text-slate-700">
+                                {stockProd ? stockProd.currentStock : '—'}
+                              </span>
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <input
+                              type="number"
+                              min={0.1}
+                              step="any"
+                              value={mat.quantity}
+                              onChange={(e) => {
+                                const qty = Math.max(0.1, parseFloat(e.target.value) || 0.1);
+                                setServiceForm({
+                                  ...serviceForm,
+                                  defaultMaterials: serviceForm.defaultMaterials.map(item =>
+                                    item.id === mat.id ? { ...item, quantity: qty } : item
+                                  )
+                                });
+                              }}
+                              title="Quantidade sugerida"
+                              className="w-16 px-2 py-1 border border-slate-200 rounded text-xs font-mono text-center"
+                            />
+                            <input
+                              type="text"
+                              value={mat.notes || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setServiceForm({
+                                  ...serviceForm,
+                                  defaultMaterials: serviceForm.defaultMaterials.map(item =>
+                                    item.id === mat.id ? { ...item, notes: val } : item
+                                  )
+                                });
+                              }}
+                              placeholder="Observação técnica..."
+                              className="w-36 sm:w-44 px-2 py-1 border border-slate-200 rounded text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setServiceForm({
+                                  ...serviceForm,
+                                  defaultMaterials: serviceForm.defaultMaterials.filter(i => i.id !== mat.id)
+                                })
+                              }
+                              className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                              title="Remover material"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-4 border-t border-slate-200 sticky bottom-0 bg-white">
                 <button
                   type="button"
                   onClick={() => setIsServiceModalOpen(false)}
-                  className="px-4 py-2 border border-slate-200 text-slate-700 rounded-lg text-xs hover:bg-slate-50"
+                  className="px-4 py-2 border border-slate-200 text-slate-700 rounded-lg text-xs hover:bg-slate-50 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg text-xs font-semibold hover:bg-blue-500"
+                  className="px-4 py-2 bg-[#53383e] text-white rounded-lg text-xs font-semibold hover:bg-[#3f292e] cursor-pointer"
                 >
                   Salvar Serviço
                 </button>
@@ -3736,7 +4011,16 @@ export const MasterRegistrationsView: React.FC = () => {
                   { label: 'Categoria', value: sv.category },
                   { label: 'Tempo Padrão Estimado', value: `${sv.defaultHours} h` },
                   { label: 'Preço Padrão', value: formatBRL(sv.standardPrice) },
-                  { label: 'Preço Mínimo Permitido', value: formatBRL(sv.minPrice) }
+                  { label: 'Preço Mínimo Permitido', value: formatBRL(sv.minPrice) },
+                  {
+                    label: 'Materiais Padrão (Checklist)',
+                    value:
+                      sv.defaultMaterials && sv.defaultMaterials.length > 0
+                        ? sv.defaultMaterials
+                            .map(m => `${m.quantity} ${m.unit} ${m.productName}${m.notes ? ` (${m.notes})` : ''}`)
+                            .join(' · ')
+                        : 'Nenhum material vinculado'
+                  }
                 ]
               }
             ]}
@@ -3752,8 +4036,13 @@ export const MasterRegistrationsView: React.FC = () => {
                       category: sv.category,
                       defaultHours: sv.defaultHours,
                       standardPrice: sv.standardPrice,
-                      minPrice: sv.minPrice
+                      minPrice: sv.minPrice,
+                      defaultMaterials: sv.defaultMaterials ? sv.defaultMaterials.map(m => ({ ...m })) : []
                     });
+                    setServiceMatSearch('');
+                    setServiceMatProductId('');
+                    setServiceMatQty(1);
+                    setServiceMatNotes('');
                     setDetailTarget(null);
                     setIsServiceModalOpen(true);
                   }}

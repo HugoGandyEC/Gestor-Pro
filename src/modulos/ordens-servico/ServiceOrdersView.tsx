@@ -44,7 +44,11 @@ import {
   ChevronUp,
   Calculator,
   UserPlus,
-  FileText
+  FileText,
+  Package,
+  ShoppingBag,
+  ShoppingCart,
+  EyeOff
 } from 'lucide-react';
 import { useApp, formatBRL, formatDateBR } from '../../context/AppContext';
 import { 
@@ -58,11 +62,18 @@ import {
   PaymentSplit, 
   PaymentEntryType,
   PaymentSplitStatus,
-  CardBrand 
+  CardBrand,
+  ServiceMaterialTemplateItem,
+  ServiceOrderClientMaterialList,
+  LinkedServiceOrderSaleRef
 } from '../../types';
 import { ServiceOrderPrintTemplate } from './ServiceOrderPrintTemplate';
 import { QuickClientModal } from './QuickClientModal';
 import { ServiceOrderPhotosPanel } from './ServiceOrderPhotosPanel';
+import {
+  ServiceMaterialsChecklistModal,
+  SelectedChecklistMaterial
+} from './ServiceMaterialsChecklistModal';
 import { getScopedServiceOrders } from '../../security/secureDataAccess';
 import { WhatsAppModal } from '../../components/WhatsAppModal';
 import { TablePagination } from '../../components/TablePagination';
@@ -82,7 +93,11 @@ import {
   getServiceOrderDocumentName,
   printWithDocumentTitle
 } from '../../utils/documentExportHelpers';
-import { downloadServiceOrderPdf } from '../../utils/documentPdfGenerators';
+import {
+  downloadServiceOrderPdf,
+  buildClientMaterialListWhatsAppText,
+  downloadClientMaterialListPdf
+} from '../../utils/documentPdfGenerators';
 
 interface ServiceOrdersViewProps {
   isNewModalOpen: boolean;
@@ -110,6 +125,8 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     addServiceOrder, 
     updateServiceOrder, 
     deleteServiceOrder,
+    addDirectSale,
+    updateDirectSale,
     convertBudgetToOrderOrSale,
     sendOrderToPdv,
     settleServiceOrderInPdv,
@@ -410,6 +427,173 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   const [isAddingManualChecklist, setIsAddingManualChecklist] = useState(false);
   const [checklistFeedback, setChecklistFeedback] = useState<string | null>(null);
 
+  // Checklist inteligente de materiais sugeridos por serviço
+  const [clientMaterialLists, setClientMaterialLists] = useState<ServiceOrderClientMaterialList[]>([]);
+  const [linkedMaterialSales, setLinkedMaterialSales] = useState<LinkedServiceOrderSaleRef[]>([]);
+  const [materialChecklistModal, setMaterialChecklistModal] = useState<{
+    serviceId?: string;
+    serviceName: string;
+    items: ServiceMaterialTemplateItem[];
+  } | null>(null);
+  const [materialActionBanner, setMaterialActionBanner] = useState<string | null>(null);
+  const [copiedClientListId, setCopiedClientListId] = useState<string | null>(null);
+
+  const handleMaterialsAddToOS = (selectedItems: SelectedChecklistMaterial[]) => {
+    setParts(prev => {
+      const updated = [...prev];
+      selectedItems.forEach((mat) => {
+        const existingIdx = mat.productId
+          ? updated.findIndex(p => p.productId === mat.productId)
+          : -1;
+        if (existingIdx >= 0) {
+          updated[existingIdx] = {
+            ...updated[existingIdx],
+            quantity: Number(updated[existingIdx].quantity || 0) + Number(mat.quantity || 1),
+            price: Number(mat.unitPrice || updated[existingIdx].price || 0),
+            notes: mat.notes.trim() || updated[existingIdx].notes
+          };
+        } else {
+          updated.push({
+            id: `prt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            productId: mat.productId,
+            name: mat.name,
+            cost: Number(mat.cost || 0),
+            price: Number(mat.unitPrice || 0),
+            quantity: Number(mat.quantity || 1),
+            unit: mat.unit || 'UN',
+            notes: mat.notes.trim() || undefined
+          });
+        }
+      });
+      return updated;
+    });
+    setMaterialActionBanner(
+      `${selectedItems.length} material(is) lançado(s) diretamente nas peças e insumos desta OS.`
+    );
+    setTimeout(() => setMaterialActionBanner(null), 5000);
+  };
+
+  const handleMaterialsCreateDirectSale = (selectedItems: SelectedChecklistMaterial[]) => {
+    if (selectedItems.length === 0) return null;
+    const selectedClient = clients.find(c => c.id === clientId);
+    const total = Number(
+      selectedItems
+        .reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0), 0)
+        .toFixed(2)
+    );
+    const today = getTodayIso();
+    const saleMethod: PaymentMethod =
+      payments[0]?.method || companySettings.defaultPaymentMethod || 'pix';
+    const isWholesale = selectedClient?.customerType === 'atacado';
+    const saleEmployeeId = employeeId || currentUser?.id || employees[0]?.id || 'emp-1';
+
+    const createdSale = addDirectSale({
+      clientId: selectedClient?.id,
+      clientName: selectedClient?.name || 'Consumidor Final',
+      employeeId: saleEmployeeId,
+      date: today,
+      priceType: isWholesale ? 'atacado' : 'varejo',
+      items: selectedItems.map((m, idx) => ({
+        id: `sitem-${Date.now()}-${idx}`,
+        productId: m.productId,
+        name: m.notes.trim() ? `${m.name} (${m.notes.trim()})` : m.name,
+        quantity: Number(m.quantity || 1),
+        cost: Number(m.cost || 0),
+        price: Number(m.unitPrice || 0),
+        unit: m.unit || 'UN'
+      })),
+      discountType: 'fixed',
+      discountValue: 0,
+      calculatedDiscount: 0,
+      total,
+      paymentMethod: saleMethod,
+      payments: [
+        buildPaymentSplitWithFees({
+          id: `spay-${Date.now()}`,
+          method: saleMethod,
+          amount: total,
+          entryType: 'vista',
+          dueDate: today,
+          status: 'pendente'
+        })
+      ],
+      paymentStatus: 'pendente',
+      linkedServiceOrderId: editingOSId || undefined,
+      linkedServiceOrderCode: editingOSCode || undefined
+    });
+
+    const saleRef: LinkedServiceOrderSaleRef = {
+      saleId: createdSale.id,
+      saleCode: createdSale.code,
+      serviceName: materialChecklistModal?.serviceName || 'Materiais da OS',
+      createdAt: today,
+      total: createdSale.total,
+      itemsCount: selectedItems.length
+    };
+    setLinkedMaterialSales(prev => [saleRef, ...prev]);
+    setMaterialActionBanner(
+      `Venda Avulsa ${createdSale.code} (${formatBRL(createdSale.total)}) gerada e vinculada! Estoque baixado na venda sem duplicidade na OS.`
+    );
+    setTimeout(() => setMaterialActionBanner(null), 6500);
+
+    return { saleCode: createdSale.code, total: createdSale.total };
+  };
+
+  const handleMaterialsSaveClientList = (list: ServiceOrderClientMaterialList) => {
+    setClientMaterialLists(prev => {
+      const exists = prev.some(l => l.id === list.id);
+      if (exists) {
+        return prev.map(l => (l.id === list.id ? list : l));
+      }
+      return [list, ...prev];
+    });
+  };
+
+  const handleCopySavedClientList = async (
+    list: ServiceOrderClientMaterialList,
+    osCodeRef?: string,
+    clientNameRef?: string
+  ) => {
+    const text = buildClientMaterialListWhatsAppText({
+      company: companySettings,
+      list,
+      osCode: osCodeRef,
+      clientName: clientNameRef,
+      hidePrices: list.hidePrices
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+    setCopiedClientListId(list.id);
+    setTimeout(() => setCopiedClientListId(prev => (prev === list.id ? null : prev)), 2500);
+  };
+
+  const handleDownloadSavedClientListPdf = async (
+    list: ServiceOrderClientMaterialList,
+    osCodeRef?: string,
+    clientObj?: { name?: string; document?: string; phone?: string; address?: string }
+  ) => {
+    await downloadClientMaterialListPdf({
+      company: companySettings,
+      list,
+      osCode: osCodeRef,
+      clientName: clientObj?.name,
+      clientDocument: clientObj?.document,
+      clientPhone: clientObj?.phone,
+      clientAddress: clientObj?.address,
+      hidePrices: list.hidePrices
+    });
+  };
+
   const handleAddCatalogService = (catalogServiceId: string) => {
     const item = serviceCatalog.find(s => s.id === catalogServiceId);
     if (!item) return;
@@ -461,6 +645,15 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     } else {
       setChecklistFeedback(`Serviço "${item.name}" adicionado do catálogo.`);
       setTimeout(() => setChecklistFeedback(null), 3000);
+    }
+
+    // Gatilho automático: se o serviço possuir lista de materiais vinculada, abre o modal inteligente
+    if (item.defaultMaterials && item.defaultMaterials.length > 0) {
+      setMaterialChecklistModal({
+        serviceId: item.id,
+        serviceName: item.name,
+        items: item.defaultMaterials
+      });
     }
   };
 
@@ -976,6 +1169,9 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     setNewChecklistDraftItems([]);
     setEntryPhotos([]);
     setExitPhotos([]);
+    setClientMaterialLists([]);
+    setLinkedMaterialSales([]);
+    setMaterialActionBanner(null);
     setIsNewModalOpen(true);
   };
 
@@ -1006,6 +1202,9 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     setChecklists(os.checklists && os.checklists.length > 0 ? os.checklists : []);
     setEntryPhotos(os.entryPhotos && os.entryPhotos.length > 0 ? [...os.entryPhotos] : []);
     setExitPhotos(os.exitPhotos && os.exitPhotos.length > 0 ? [...os.exitPhotos] : []);
+    setClientMaterialLists(os.clientMaterialLists && os.clientMaterialLists.length > 0 ? [...os.clientMaterialLists] : []);
+    setLinkedMaterialSales(os.linkedMaterialSales && os.linkedMaterialSales.length > 0 ? [...os.linkedMaterialSales] : []);
+    setMaterialActionBanner(null);
 
     const srvTotal = (os.services || []).reduce((a, b) => a + Number(b.price || 0), 0);
     const prtTotal = (os.parts || []).reduce((a, b) => a + Number(b.price || 0) * Number(b.quantity || 1), 0);
@@ -1326,7 +1525,9 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
         payments,
         checklists,
         entryPhotos,
-        exitPhotos
+        exitPhotos,
+        clientMaterialLists: clientMaterialLists.length > 0 ? clientMaterialLists : undefined,
+        linkedMaterialSales: linkedMaterialSales.length > 0 ? linkedMaterialSales : undefined
       };
 
       updateServiceOrder(editingOSId, orderUpdates);
@@ -1386,8 +1587,19 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
       paymentStatus: derivedCreatePaymentStatus,
       checklists,
       entryPhotos,
-      exitPhotos
+      exitPhotos,
+      clientMaterialLists: clientMaterialLists.length > 0 ? clientMaterialLists : undefined,
+      linkedMaterialSales: linkedMaterialSales.length > 0 ? linkedMaterialSales : undefined
     });
+
+    if (linkedMaterialSales.length > 0) {
+      linkedMaterialSales.forEach(saleRef => {
+        updateDirectSale(saleRef.saleId, {
+          linkedServiceOrderId: createdOrder.id,
+          linkedServiceOrderCode: createdOrder.code
+        });
+      });
+    }
 
     if (currentPaidSplits.length > 0) {
       registerOsDirectPaymentReceipt({
@@ -2586,7 +2798,99 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
             </div>
 
             {/* Document Content */}
-            <div className="p-4 sm:p-6 bg-slate-100/60 overflow-y-auto">
+            <div className="p-4 sm:p-6 bg-slate-100/60 overflow-y-auto space-y-4">
+              {/* Listas de Materiais do Cliente e Vendas Vinculadas */}
+              {((selectedOSForDetail.clientMaterialLists && selectedOSForDetail.clientMaterialLists.length > 0) ||
+                (selectedOSForDetail.linkedMaterialSales && selectedOSForDetail.linkedMaterialSales.length > 0)) && (
+                <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3">
+                  {selectedOSForDetail.linkedMaterialSales && selectedOSForDetail.linkedMaterialSales.length > 0 && (
+                    <div className="space-y-1.5">
+                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                        <ShoppingCart className="w-3.5 h-3.5 text-[#53383e]" />
+                        Vendas Avulsas de Materiais Vinculadas
+                      </h4>
+                      <div className="flex flex-wrap gap-2">
+                        {selectedOSForDetail.linkedMaterialSales.map((saleRef) => (
+                          <div
+                            key={saleRef.saleId}
+                            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                          >
+                            <span className="font-mono font-bold text-[#53383e]">{saleRef.saleCode}</span>
+                            <span className="text-slate-600">· {saleRef.serviceName}</span>
+                            <span className="text-slate-500">({saleRef.itemsCount} itens)</span>
+                            <span className="font-mono font-bold text-slate-900">{formatBRL(saleRef.total)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedOSForDetail.clientMaterialLists && selectedOSForDetail.clientMaterialLists.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-bold text-[#53383e] uppercase tracking-wider flex items-center gap-1.5">
+                        <ShoppingBag className="w-3.5 h-3.5" />
+                        Lista de Materiais do Cliente (Compra Externa)
+                      </h4>
+                      <div className="space-y-2">
+                        {selectedOSForDetail.clientMaterialLists.map((cList) => (
+                          <div
+                            key={cList.id}
+                            className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-slate-900 truncate">
+                                {cList.serviceName}{' '}
+                                <span className="font-normal text-slate-500">
+                                  · {cList.items.length} {cList.items.length === 1 ? 'item' : 'itens'} · {formatDateBR(cList.createdAt)}
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-slate-600 truncate mt-0.5">
+                                {cList.items.map(i => `${i.quantity} ${i.unit} ${i.name}`).join(' · ')}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopySavedClientList(
+                                    cList,
+                                    selectedOSForDetail.code,
+                                    selectedOSForDetail.clientName
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                              >
+                                {copiedClientListId === cList.id ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                                {copiedClientListId === cList.id ? 'Copiado!' : 'Copiar WhatsApp'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleDownloadSavedClientListPdf(cList, selectedOSForDetail.code, {
+                                    name: selectedOSForDetail.clientName,
+                                    document: selectedOSForDetail.clientDocument,
+                                    phone: selectedOSForDetail.clientPhone,
+                                    address: selectedOSForDetail.clientAddress
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#53383e] hover:bg-[#3f292e] text-white cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                PDF {cList.hidePrices ? '(Sem Preços)' : '(Com Ref.)'}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <ServiceOrderPrintTemplate
                 os={selectedOSForDetail}
                 employee={employees.find(e => e.id === selectedOSForDetail.employeeId)}
@@ -3378,6 +3682,10 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                       {services.map((srv, idx) => {
                         const isCatalog = !srv.isCustom && Boolean(srv.serviceId);
                         const hasLinkedChecklists = srv.serviceId && checklistTemplates.some(t => t.serviceIds?.includes(srv.serviceId!));
+                        const catalogMatch = srv.serviceId
+                          ? serviceCatalog.find(sc => sc.id === srv.serviceId)
+                          : undefined;
+                        const linkedDefaultMats = catalogMatch?.defaultMaterials || [];
 
                         return (
                           <div 
@@ -3405,12 +3713,29 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                                   }}
                                   className="w-full text-xs font-semibold text-slate-900 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-blue-500 focus:bg-white px-1 py-0.5 rounded"
                                 />
-                                <div className="flex items-center gap-2 text-[10px] text-slate-500 px-1">
+                                <div className="flex items-center gap-2 flex-wrap text-[10px] text-slate-500 px-1">
                                   {srv.category && <span>{srv.category}</span>}
                                   {hasLinkedChecklists && (
                                     <span className="text-emerald-700 font-semibold flex items-center gap-0.5">
                                       <CheckCircle2 className="w-3 h-3" /> Checklist vinculado
                                     </span>
+                                  )}
+                                  {linkedDefaultMats.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setMaterialChecklistModal({
+                                          serviceId: catalogMatch?.id,
+                                          serviceName: srv.name || catalogMatch?.name || 'Serviço',
+                                          items: linkedDefaultMats
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#53383e]/10 hover:bg-[#53383e]/20 text-[#53383e] font-semibold transition-colors cursor-pointer"
+                                      title="Abrir checklist inteligente de materiais sugeridos para este serviço"
+                                    >
+                                      <Package className="w-3 h-3" />
+                                      Materiais ({linkedDefaultMats.length})
+                                    </button>
                                   )}
                                 </div>
                               </div>
@@ -3695,6 +4020,177 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                   )}
                 </div>
               </div>
+
+              {/* Feedback de ação do checklist de materiais */}
+              {materialActionBanner && (
+                <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-medium flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    {materialActionBanner}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMaterialActionBanner(null)}
+                    className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Vendas Avulsas Vinculadas a esta OS */}
+              {linkedMaterialSales.length > 0 && (
+                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-bold text-slate-900 text-xs sm:text-sm flex items-center gap-2">
+                      <ShoppingCart className="w-4 h-4 text-[#53383e]" />
+                      Vendas Avulsas de Materiais Vinculadas
+                    </h4>
+                    <span className="text-[11px] text-slate-500">
+                      Baixa de estoque realizada na venda (sem duplicidade na OS)
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {linkedMaterialSales.map((saleRef) => (
+                      <div
+                        key={saleRef.saleId}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold px-2 py-0.5 rounded bg-[#53383e]/10 text-[#53383e]">
+                            {saleRef.saleCode}
+                          </span>
+                          <span className="font-semibold text-slate-800">{saleRef.serviceName}</span>
+                          <span className="text-slate-500">({saleRef.itemsCount} itens)</span>
+                        </div>
+                        <span className="font-mono font-bold text-slate-900">{formatBRL(saleRef.total)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Lista de Materiais do Cliente (Compra Externa) */}
+              {clientMaterialLists.length > 0 && (
+                <div className="p-4 bg-[#53383e]/[0.03] rounded-2xl border border-[#53383e]/20 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#53383e]/15 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <div className="w-7 h-7 rounded-lg bg-[#53383e] text-white flex items-center justify-center">
+                        <ShoppingBag className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="font-bold text-slate-900 text-xs sm:text-sm">
+                          Lista de Materiais do Cliente (Compra Externa)
+                        </h4>
+                        <p className="text-[11px] text-slate-500">
+                          Registrada para consulta e reenvio futuro · Sem baixa de estoque e sem somar no valor da OS
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {clientMaterialLists.map((cList) => {
+                      const activeClient = clients.find(c => c.id === clientId);
+                      const activeClientAddress = activeClient
+                        ? [
+                            [activeClient.street, activeClient.number].filter(Boolean).join(', '),
+                            activeClient.neighborhood,
+                            activeClient.city ? `${activeClient.city}/${activeClient.state || ''}` : ''
+                          ]
+                            .filter(Boolean)
+                            .join(' - ')
+                        : undefined;
+
+                      return (
+                        <div
+                          key={cList.id}
+                          className="p-3 bg-white border border-slate-200 rounded-xl space-y-2"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                              <p className="text-xs font-bold text-slate-900">
+                                {cList.serviceName}{' '}
+                                <span className="font-normal text-slate-500">
+                                  · {cList.items.length} {cList.items.length === 1 ? 'material' : 'materiais'} · {formatDateBR(cList.createdAt)}
+                                </span>
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setClientMaterialLists(prev =>
+                                    prev.map(l => (l.id === cList.id ? { ...l, hidePrices: !l.hidePrices } : l))
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 cursor-pointer"
+                                title="Alternar exibição de preços no PDF e WhatsApp"
+                              >
+                                {cList.hidePrices ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                                {cList.hidePrices ? 'Sem preços' : 'Com preços'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopySavedClientList(
+                                    cList,
+                                    editingOSCode || undefined,
+                                    activeClient?.name
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                              >
+                                {copiedClientListId === cList.id ? (
+                                  <Check className="w-3 h-3" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                {copiedClientListId === cList.id ? 'Copiado!' : 'WhatsApp'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleDownloadSavedClientListPdf(cList, editingOSCode || undefined, {
+                                    name: activeClient?.name,
+                                    document: activeClient?.document,
+                                    phone: activeClient?.phone,
+                                    address: activeClientAddress
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#53383e] hover:bg-[#3f292e] text-white cursor-pointer"
+                              >
+                                <FileText className="w-3 h-3" /> PDF
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setClientMaterialLists(prev => prev.filter(l => l.id !== cList.id))
+                                }
+                                className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                                title="Remover lista salva"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1 pt-1 border-t border-slate-100 text-[11px] text-slate-600">
+                            {cList.items.map((item) => (
+                              <li key={item.id} className="truncate">
+                                <span className="font-mono font-bold text-slate-800">
+                                  {item.quantity} {item.unit}
+                                </span>{' '}
+                                — {item.name}
+                                {item.notes ? <span className="text-slate-400"> ({item.notes})</span> : ''}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Checklist Técnico de Inspeção e Qualidade */}
               <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200 space-y-3">
@@ -5456,6 +5952,23 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modal Inteligente de Materiais Sugeridos por Serviço */}
+      {materialChecklistModal && (
+        <ServiceMaterialsChecklistModal
+          serviceId={materialChecklistModal.serviceId}
+          serviceName={materialChecklistModal.serviceName}
+          initialTemplateItems={materialChecklistModal.items}
+          products={products}
+          client={clients.find(c => c.id === clientId)}
+          osCode={editingOSCode || undefined}
+          companySettings={companySettings}
+          onAddToOS={handleMaterialsAddToOS}
+          onCreateDirectSale={handleMaterialsCreateDirectSale}
+          onSaveClientList={handleMaterialsSaveClientList}
+          onClose={() => setMaterialChecklistModal(null)}
+        />
       )}
     </div>
   );
