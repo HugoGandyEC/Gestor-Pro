@@ -707,10 +707,11 @@ export interface ServiceOrder {
   services: ServiceItem[];
   parts: PartItem[];
   
-  // Descontos flexíveis
+  // Descontos flexíveis e faixas personalizadas
   discountType: 'fixed' | 'percent';
   discountValue: number; // R$ ou %
   calculatedDiscount: number; // R$
+  appliedDiscounts?: AppliedServiceOrderDiscount[];
   
   // Múltiplas formas de pagamento
   paymentMethod: PaymentMethod; // Padrão principal
@@ -933,6 +934,26 @@ export interface WarrantyPolicy {
 
 export type PixKeyType = 'cnpj' | 'cpf' | 'telefone' | 'email' | 'aleatoria';
 
+export interface ClientDiscountFieldConfig {
+  id: 'discount_1' | 'discount_2' | 'discount_3' | 'discount_4';
+  slotNumber: 1 | 2 | 3 | 4;
+  label: string;
+  type: 'percent' | 'fixed';
+  maxValue: number;
+  color: string;
+  active: boolean;
+}
+
+export interface AppliedServiceOrderDiscount {
+  fieldId: string;
+  label: string;
+  type: 'percent' | 'fixed';
+  value: number;
+  calculatedAmount: number;
+  color: string;
+  maxValue: number;
+}
+
 export interface CompanySettings {
   companyName: string;
   tradeName: string;
@@ -960,6 +981,8 @@ export interface CompanySettings {
   pixKeyType?: PixKeyType;
   pixKey?: string;
   pixBeneficiaryName?: string;
+  discountFields?: ClientDiscountFieldConfig[];
+  allowNegativeStock?: boolean;
 }
 
 export interface ServiceCatalogItem {

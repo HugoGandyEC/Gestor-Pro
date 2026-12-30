@@ -14,6 +14,7 @@ import {
   CustomerPortalTicket,
   AuditLog,
   CompanySettings,
+  ClientDiscountFieldConfig,
   ServiceCatalogItem,
   ChecklistTemplate,
   CardOperator,
@@ -233,6 +234,65 @@ export const initialWarrantyPolicies: WarrantyPolicy[] = [
   }
 ];
 
+export const DEFAULT_CLIENT_DISCOUNT_FIELDS: ClientDiscountFieldConfig[] = [
+  {
+    id: 'discount_1',
+    slotNumber: 1,
+    label: 'Cortesia',
+    type: 'percent',
+    maxValue: 5,
+    color: '#0D9488',
+    active: true
+  },
+  {
+    id: 'discount_2',
+    slotNumber: 2,
+    label: 'À vista',
+    type: 'percent',
+    maxValue: 10,
+    color: '#059669',
+    active: true
+  },
+  {
+    id: 'discount_3',
+    slotNumber: 3,
+    label: 'Parceria',
+    type: 'percent',
+    maxValue: 15,
+    color: '#2563EB',
+    active: true
+  },
+  {
+    id: 'discount_4',
+    slotNumber: 4,
+    label: 'Gerencial',
+    type: 'fixed',
+    maxValue: 200,
+    color: '#D97706',
+    active: true
+  }
+];
+
+export function normalizeClientDiscountFields(
+  fields?: ClientDiscountFieldConfig[]
+): ClientDiscountFieldConfig[] {
+  return DEFAULT_CLIENT_DISCOUNT_FIELDS.map((def, idx) => {
+    const match = fields?.find(f => f.id === def.id) || fields?.[idx];
+    if (!match) return { ...def };
+    return {
+      id: def.id,
+      slotNumber: def.slotNumber,
+      label: typeof match.label === 'string' && match.label.trim() ? match.label : def.label,
+      type: match.type === 'fixed' ? 'fixed' : 'percent',
+      maxValue: Math.max(0, Number(match.maxValue ?? def.maxValue) || 0),
+      color: /^#[0-9A-Fa-f]{6}$/.test(String(match.color || '').trim())
+        ? String(match.color).trim()
+        : def.color,
+      active: typeof match.active === 'boolean' ? match.active : def.active
+    };
+  });
+}
+
 export const initialCompanySettings: CompanySettings = {
   companyName: 'FIRE GESTÃO - Assistência Técnica & Vendas',
   tradeName: 'FIRE GESTÃO',
@@ -253,7 +313,9 @@ export const initialCompanySettings: CompanySettings = {
   standardVisitFee: 0,
   sequenceSettings: initialSequenceSettings,
   logoUrl: '',
-  pdvDeletePassword: ''
+  pdvDeletePassword: '',
+  discountFields: DEFAULT_CLIENT_DISCOUNT_FIELDS,
+  allowNegativeStock: false
 };
 
 export const initialServiceCatalog: ServiceCatalogItem[] = [];

@@ -16,6 +16,36 @@ export interface ChangelogEntry {
 
 export const SYSTEM_CHANGELOG: ChangelogEntry[] = [
   {
+    version: 'v2.7.24',
+    date: '30/12/2026',
+    title: 'Configurações de 4 Faixas de Desconto com Cor, OS Colapsável Progressiva e Checklist Inteligente de Materiais',
+    summary:
+      'Atualização integrada entre Configurações, Serviços Tabelados e Ordem de Serviço: 4 campos de desconto personalizáveis com cor e teto, menus colapsáveis com abertura progressiva (Checklist recolhido por padrão), popup automático de materiais sugeridos com 4 destinos e seção padronizada de pagamentos com cálculo de restante/troco.',
+    highlights: [
+      'Configurações — 4 Campos de Desconto Personalizáveis: rótulo editável, limite em % ou R$, teto máximo, color picker/paleta rápida/HEX, toggle ativo/inativo e pré-visualização imediata',
+      'Ordem de Serviço em Menus Colapsáveis Progressivos: abertura automática das etapas conforme preenchimento mantendo o Checklist sempre recolhido por padrão até clique manual',
+      'Popup Automático de Materiais por Serviço: sugestões com saldo em estoque, edição de quantidade/observação, item extra e 4 ações (Lançar na OS, Gerar Venda Avulsa, Gerar Lista Externa WhatsApp/PDF ou Ignorar)',
+      'Pagamentos Padronizados: total em tempo real, validação de teto das 4 faixas de desconto, formas cadastradas no sistema, cálculo de restante/troco e validação antes de salvar'
+    ],
+    changes: [
+      {
+        category: 'Adicionado',
+        description:
+          'Seção "Faixas / Campos de Desconto para o Cliente" (Desconto 1 a 4) nas Configurações com cor personalizada, teto em % ou R$, toggle ativo/inativo e opção de permitir estoque negativo.'
+      },
+      {
+        category: 'Adicionado',
+        description:
+          'Checklist de Materiais Padrão no cadastro de Serviços Tabelados e popup automático "Materiais Sugeridos" na Ordem de Serviço com geração de Lista Externa para o Cliente (WhatsApp + PDF limpo com opção de ocultar preços) e conversão em Venda Avulsa vinculada sem duplicidade.'
+      },
+      {
+        category: 'Alterado',
+        description:
+          'Formulário de Ordem de Serviço refatorado em menus colapsáveis padronizados com abertura progressiva, Checklist fechado por padrão e validação completa de descontos e pagamentos com cálculo de restante e troco.'
+      }
+    ]
+  },
+  {
     version: 'v2.7.23',
     date: '22/11/2026',
     title: 'Importação de Estoque Etapa 2: Gestão de Vínculos De-Para, Histórico/Desfazer, Compras por Fornecedor e Manuais',

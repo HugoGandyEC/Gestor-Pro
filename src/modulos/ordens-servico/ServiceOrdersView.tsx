@@ -65,11 +65,14 @@ import {
   CardBrand,
   ServiceMaterialTemplateItem,
   ServiceOrderClientMaterialList,
-  LinkedServiceOrderSaleRef
+  LinkedServiceOrderSaleRef,
+  AppliedServiceOrderDiscount
 } from '../../types';
+import { normalizeClientDiscountFields } from '../../mockData';
 import { ServiceOrderPrintTemplate } from './ServiceOrderPrintTemplate';
 import { QuickClientModal } from './QuickClientModal';
 import { ServiceOrderPhotosPanel } from './ServiceOrderPhotosPanel';
+import { OSCollapsibleSection } from './OSCollapsibleSection';
 import {
   ServiceMaterialsChecklistModal,
   SelectedChecklistMaterial
@@ -930,22 +933,171 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     };
   };
 
-  const calculateSubtotal = () => {
-    const srv = services.reduce((a, b) => a + Number(b.price || 0), 0);
-    const prt = parts.reduce((a, b) => a + (Number(b.price || 0) * Number(b.quantity || 1)), 0);
-    return srv + prt + Number(visitFee || 0);
+  // Formas de pagamento cadastradas no sistema
+  const SYSTEM_PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
+    { value: 'pix', label: 'PIX' },
+    { value: 'dinheiro', label: 'Dinheiro' },
+    { value: 'cartao_debito', label: 'Cartão de Débito' },
+    { value: 'cartao_credito', label: 'Cartão de Crédito' },
+    { value: 'boleto', label: 'Boleto Bancário' },
+    { value: 'faturado_30d', label: 'Faturado 30d' }
+  ];
+  const validPaymentMethodSet = React.useMemo(
+    () => new Set<PaymentMethod>(SYSTEM_PAYMENT_METHODS.map(m => m.value)),
+    []
+  );
+
+  // Estado dos 4 campos de desconto configuráveis + erros de validação do formulário da OS
+  const configuredDiscountFields = React.useMemo(
+    () => normalizeClientDiscountFields(companySettings.discountFields),
+    [companySettings.discountFields]
+  );
+  const activeDiscountFields = React.useMemo(
+    () => configuredDiscountFields.filter(f => f.active),
+    [configuredDiscountFields]
+  );
+  const [discountSlotValues, setDiscountSlotValues] = useState<Record<string, number>>({});
+  const [osFormError, setOsFormError] = useState<string | null>(null);
+
+  // Menus colapsáveis da OS com abertura progressiva (Checklist sempre inicia fechado!)
+  type OSSectionKey =
+    | 'cliente_equipamento'
+    | 'servicos'
+    | 'materiais'
+    | 'checklist'
+    | 'pagamento'
+    | 'fotos';
+
+  const [openSections, setOpenSections] = useState<Record<OSSectionKey, boolean>>({
+    cliente_equipamento: true,
+    servicos: false,
+    materiais: false,
+    checklist: false,
+    pagamento: false,
+    fotos: false
+  });
+  const [manualSectionToggles, setManualSectionToggles] = useState<
+    Partial<Record<OSSectionKey, boolean>>
+  >({});
+
+  const toggleOSSection = (key: OSSectionKey) => {
+    setManualSectionToggles(prev => ({ ...prev, [key]: true }));
+    setOpenSections(prev => ({ ...prev, [key]: !prev[key] }));
   };
+
+  const calculateServicesTotal = () =>
+    services.reduce((a, b) => a + Number(b.price || 0), 0);
+
+  const calculatePartsTotal = () =>
+    parts.reduce((a, b) => a + Number(b.price || 0) * Number(b.quantity || 1), 0);
+
+  const calculateSubtotal = () => {
+    return calculateServicesTotal() + calculatePartsTotal() + Number(visitFee || 0);
+  };
+
+  const modalServicesTotal = calculateServicesTotal();
+  const modalPartsTotal = calculatePartsTotal();
+  const modalSubtotal = calculateSubtotal();
+
+  const discountSlotBreakdown = React.useMemo(() => {
+    return activeDiscountFields.map(slot => {
+      const enteredValue = Math.max(0, Number(discountSlotValues[slot.id] || 0));
+      const calculatedAmount =
+        slot.type === 'percent'
+          ? Number(((modalSubtotal * enteredValue) / 100).toFixed(2))
+          : Number(enteredValue.toFixed(2));
+      const isOverLimit = slot.maxValue > 0 && enteredValue > slot.maxValue + 0.0001;
+      return {
+        slot,
+        enteredValue,
+        calculatedAmount,
+        isOverLimit
+      };
+    });
+  }, [activeDiscountFields, discountSlotValues, modalSubtotal]);
+
+  const hasDiscountCeilingViolation = discountSlotBreakdown.some(d => d.isOverLimit);
+  const customSlotsDiscountTotal = Number(
+    discountSlotBreakdown.reduce((sum, d) => sum + d.calculatedAmount, 0).toFixed(2)
+  );
 
   const calculateDiscountAmount = (subtotal: number) => {
-    if (discountType === 'percent') {
-      return (subtotal * (Number(discountValue) || 0)) / 100;
+    if (activeDiscountFields.length > 0) {
+      const slotsSum = activeDiscountFields.reduce((sum, slot) => {
+        const val = Math.max(0, Number(discountSlotValues[slot.id] || 0));
+        const amt = slot.type === 'percent' ? (subtotal * val) / 100 : val;
+        return sum + amt;
+      }, 0);
+      if (slotsSum > 0) {
+        return Math.min(subtotal, Number(slotsSum.toFixed(2)));
+      }
+      // Retrocompatibilidade com OS antiga que tinha discountValue sem appliedDiscounts
+      if (Number(discountValue) > 0) {
+        const legacy =
+          discountType === 'percent'
+            ? (subtotal * (Number(discountValue) || 0)) / 100
+            : Number(discountValue) || 0;
+        return Math.min(subtotal, Number(legacy.toFixed(2)));
+      }
+      return 0;
     }
-    return Number(discountValue) || 0;
+    const native =
+      discountType === 'percent'
+        ? (subtotal * (Number(discountValue) || 0)) / 100
+        : Number(discountValue) || 0;
+    return Math.min(subtotal, Number(native.toFixed(2)));
   };
 
-  const modalSubtotal = calculateSubtotal();
   const modalDiscount = calculateDiscountAmount(modalSubtotal);
   const modalGrandTotal = Math.max(0, Number((modalSubtotal - modalDiscount).toFixed(2)));
+
+  // Abertura progressiva automática das seções conforme preenchimento (Checklist NUNCA abre sozinho)
+  React.useEffect(() => {
+    if (!isNewModalOpen) return;
+    setOpenSections(prev => {
+      let next = prev;
+      const shouldOpenServicos =
+        !manualSectionToggles.servicos &&
+        !prev.servicos &&
+        Boolean(clientId) &&
+        (equipmentType.trim().length > 0 || description.trim().length > 0);
+      if (shouldOpenServicos) {
+        next = { ...next, servicos: true };
+      }
+
+      const shouldOpenMateriais =
+        !manualSectionToggles.materiais &&
+        !prev.materiais &&
+        (services.some(s => s.name.trim() !== '') ||
+          parts.length > 0 ||
+          clientMaterialLists.length > 0 ||
+          linkedMaterialSales.length > 0);
+      if (shouldOpenMateriais) {
+        next = { ...next, materiais: true };
+      }
+
+      const shouldOpenPagamento =
+        !manualSectionToggles.pagamento &&
+        !prev.pagamento &&
+        modalSubtotal > 0;
+      if (shouldOpenPagamento) {
+        next = { ...next, pagamento: true };
+      }
+
+      return next;
+    });
+  }, [
+    isNewModalOpen,
+    clientId,
+    equipmentType,
+    description,
+    services,
+    parts,
+    clientMaterialLists,
+    linkedMaterialSales,
+    modalSubtotal,
+    manualSectionToggles
+  ]);
 
   // Mantém o pagamento padrão sincronizado automaticamente enquanto o usuário não personalizar ou dividir parcelas
   React.useEffect(() => {
@@ -953,7 +1105,7 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
       setPayments(prev => {
         const base = prev[0] || {
           id: `pay-${Date.now()}`,
-          method: 'pix' as PaymentMethod,
+          method: (companySettings.defaultPaymentMethod || 'pix') as PaymentMethod,
           entryType: 'vista' as PaymentEntryType,
           dueDate: getTodayIso(),
           status: 'pendente' as PaymentSplitStatus
@@ -966,7 +1118,7 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
         ];
       });
     }
-  }, [isNewModalOpen, editingOSId, hasCustomPayments, modalGrandTotal]);
+  }, [isNewModalOpen, editingOSId, hasCustomPayments, modalGrandTotal, companySettings.defaultPaymentMethod]);
 
   const handleGenerateInstallments = () => {
     const today = getTodayIso();
@@ -1172,6 +1324,17 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     setClientMaterialLists([]);
     setLinkedMaterialSales([]);
     setMaterialActionBanner(null);
+    setDiscountSlotValues({});
+    setOsFormError(null);
+    setManualSectionToggles({});
+    setOpenSections({
+      cliente_equipamento: true,
+      servicos: Boolean(validDefClient),
+      materiais: false,
+      checklist: false, // Sempre inicia recolhido por padrão
+      pagamento: false,
+      fotos: false
+    });
     setIsNewModalOpen(true);
   };
 
@@ -1196,8 +1359,16 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     setWarrantyPeriodDays(os.warrantyPeriodDays || 90);
     setVisitFee(os.visitFee || 0);
     setDiscountType(os.discountType || 'fixed');
-    setDiscountValue(os.discountValue || 0);
-    setServices(os.services && os.services.length > 0 ? os.services : [{ id: '1', name: '', hours: 1, price: 0 }]);
+    setDiscountValue(os.appliedDiscounts && os.appliedDiscounts.length > 0 ? 0 : (os.discountValue || 0));
+    const restoredSlots: Record<string, number> = {};
+    if (os.appliedDiscounts && os.appliedDiscounts.length > 0) {
+      os.appliedDiscounts.forEach(ad => {
+        restoredSlots[ad.fieldId] = Number(ad.value || 0);
+      });
+    }
+    setDiscountSlotValues(restoredSlots);
+    setOsFormError(null);
+    setServices(os.services && os.services.length > 0 ? os.services : []);
     setParts(os.parts && os.parts.length > 0 ? os.parts : []);
     setChecklists(os.checklists && os.checklists.length > 0 ? os.checklists : []);
     setEntryPhotos(os.entryPhotos && os.entryPhotos.length > 0 ? [...os.entryPhotos] : []);
@@ -1205,6 +1376,22 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     setClientMaterialLists(os.clientMaterialLists && os.clientMaterialLists.length > 0 ? [...os.clientMaterialLists] : []);
     setLinkedMaterialSales(os.linkedMaterialSales && os.linkedMaterialSales.length > 0 ? [...os.linkedMaterialSales] : []);
     setMaterialActionBanner(null);
+    setManualSectionToggles({});
+    setOpenSections({
+      cliente_equipamento: true,
+      servicos: true,
+      materiais: Boolean(
+        (os.parts && os.parts.length > 0) ||
+          (os.clientMaterialLists && os.clientMaterialLists.length > 0) ||
+          (os.linkedMaterialSales && os.linkedMaterialSales.length > 0)
+      ),
+      checklist: false, // Sempre inicia recolhido por padrão
+      pagamento: true,
+      fotos: Boolean(
+        (os.entryPhotos && os.entryPhotos.length > 0) ||
+          (os.exitPhotos && os.exitPhotos.length > 0)
+      )
+    });
 
     const srvTotal = (os.services || []).reduce((a, b) => a + Number(b.price || 0), 0);
     const prtTotal = (os.parts || []).reduce((a, b) => a + Number(b.price || 0) * Number(b.quantity || 1), 0);
@@ -1442,14 +1629,93 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
 
   const handleCreateOS = (e: React.FormEvent) => {
     e.preventDefault();
-    const clientObj = clients.find(c => c.id === clientId) || clients[0];
+    setOsFormError(null);
+
+    const clientObj = clients.find(c => c.id === clientId);
     if (!clientObj || !employeeId) {
-      alert('Selecione o cliente e o técnico responsável.');
+      setOpenSections(prev => ({ ...prev, cliente_equipamento: true }));
+      setOsFormError('Selecione o Cliente e o Técnico Responsável antes de salvar a Ordem de Serviço.');
+      return;
+    }
+
+    if (!equipmentType.trim() || !description.trim()) {
+      setOpenSections(prev => ({ ...prev, cliente_equipamento: true }));
+      setOsFormError('Preencha o Equipamento e o Laudo Inicial / Descrição do Problema.');
+      return;
+    }
+
+    const violatedSlot = discountSlotBreakdown.find(d => d.isOverLimit);
+    if (violatedSlot) {
+      setOpenSections(prev => ({ ...prev, pagamento: true }));
+      const maxLabel =
+        violatedSlot.slot.type === 'percent'
+          ? `${violatedSlot.slot.maxValue}%`
+          : formatBRL(violatedSlot.slot.maxValue);
+      setOsFormError(
+        `O desconto "${violatedSlot.slot.label}" ultrapassou o limite máximo permitido (${maxLabel}). Ajuste o valor para salvar a OS.`
+      );
       return;
     }
 
     const subtotal = calculateSubtotal();
     const calculatedDiscount = calculateDiscountAmount(subtotal);
+    const grandTotal = Math.max(0, Number((subtotal - calculatedDiscount).toFixed(2)));
+
+    // Validação das formas de pagamento cadastradas, restante e troco
+    const invalidMethodRow = (payments || []).find(p => !validPaymentMethodSet.has(p.method));
+    if (invalidMethodRow) {
+      setOpenSections(prev => ({ ...prev, pagamento: true }));
+      setOsFormError('Selecione apenas formas de pagamento cadastradas no sistema.');
+      return;
+    }
+
+    const negativePaymentRow = (payments || []).find(p => Number(p.amount || 0) < 0);
+    if (negativePaymentRow) {
+      setOpenSections(prev => ({ ...prev, pagamento: true }));
+      setOsFormError('Não é permitido informar valor negativo nas formas de pagamento.');
+      return;
+    }
+
+    const allocatedTotal = Number(
+      (payments || []).reduce((acc, p) => acc + Number(p.amount || 0), 0).toFixed(2)
+    );
+    const hasCashPayment = (payments || []).some(
+      p => p.method === 'dinheiro' && Number(p.amount || 0) > 0
+    );
+
+    if (grandTotal > 0.009) {
+      if (payments.length === 0 || allocatedTotal < grandTotal - 0.01) {
+        setOpenSections(prev => ({ ...prev, pagamento: true }));
+        setOsFormError(
+          `Falta alocar ${formatBRL(Math.max(0, grandTotal - allocatedTotal))} nas formas de pagamento. Clique em "Ajustar na última parcela" ou adicione outra forma.`
+        );
+        return;
+      }
+      if (allocatedTotal > grandTotal + 0.01 && !hasCashPayment) {
+        setOpenSections(prev => ({ ...prev, pagamento: true }));
+        setOsFormError(
+          `O total lançado nas formas de pagamento excede o valor da OS em ${formatBRL(allocatedTotal - grandTotal)}. Troco só é permitido quando há recebimento em Dinheiro.`
+        );
+        return;
+      }
+    }
+
+    const appliedDiscountsToSave: AppliedServiceOrderDiscount[] = discountSlotBreakdown
+      .filter(d => d.enteredValue > 0 && d.calculatedAmount > 0)
+      .map(d => ({
+        fieldId: d.slot.id,
+        label: d.slot.label,
+        type: d.slot.type,
+        value: d.enteredValue,
+        calculatedAmount: d.calculatedAmount,
+        color: d.slot.color,
+        maxValue: d.slot.maxValue
+      }));
+
+    const effectiveDiscountType: 'fixed' | 'percent' =
+      appliedDiscountsToSave.length > 0 ? 'fixed' : discountType;
+    const effectiveDiscountValue =
+      appliedDiscountsToSave.length > 0 ? calculatedDiscount : Number(discountValue);
 
     const clientAddrObj = clientObj.addresses?.find(a => a.id === selectedAddressId) || 
       clientObj.addresses?.find(a => a.isDefault) || 
@@ -1467,7 +1733,6 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
 
     const normalizedContractRef = contractReference.trim() || undefined;
 
-    const grandTotal = Math.max(0, Number((subtotal - calculatedDiscount).toFixed(2)));
     const filteredServices = services.filter(s => s.name.trim() !== '');
     const filteredParts = parts.filter(p => p.name.trim() !== '');
     const currentPaidSplits = (payments || []).filter(p => p.status === 'pago' && Number(p.amount || 0) > 0.009);
@@ -1517,9 +1782,10 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
         description,
         services: filteredServices,
         parts: filteredParts,
-        discountType,
-        discountValue: Number(discountValue),
+        discountType: effectiveDiscountType,
+        discountValue: effectiveDiscountValue,
         calculatedDiscount,
+        appliedDiscounts: appliedDiscountsToSave.length > 0 ? appliedDiscountsToSave : undefined,
         paymentMethod: payments[0]?.method || 'pix',
         paymentStatus: updatedPaymentStatus,
         payments,
@@ -1579,9 +1845,10 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
       description,
       services: filteredServices,
       parts: filteredParts,
-      discountType,
-      discountValue: Number(discountValue),
+      discountType: effectiveDiscountType,
+      discountValue: effectiveDiscountValue,
       calculatedDiscount,
+      appliedDiscounts: appliedDiscountsToSave.length > 0 ? appliedDiscountsToSave : undefined,
       paymentMethod: payments[0]?.method || 'pix',
       payments,
       paymentStatus: derivedCreatePaymentStatus,
@@ -2930,10 +3197,31 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
               </button>
             </div>
 
-            <form onSubmit={handleCreateOS} className="p-6 space-y-5 text-xs">
-              {/* 1. Cliente & Técnico */}
+            <form onSubmit={handleCreateOS} noValidate className="p-5 sm:p-6 space-y-3.5 text-xs">
+              {/* 1. Cliente, Técnico, Prazos & Equipamento (Collapsible) */}
+              <OSCollapsibleSection
+                title="1. Dados do Cliente, Técnico & Equipamento"
+                subtitle="Identificação do cliente, técnico responsável, prazos, equipamento e laudo inicial"
+                icon={<User className="w-4 h-4" />}
+                iconBgClassName="bg-[#53383e]/10 text-[#53383e]"
+                isOpen={openSections.cliente_equipamento}
+                onToggle={() => toggleOSSection('cliente_equipamento')}
+                badge={
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+                      clientId && employeeId && equipmentType.trim() && description.trim()
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {clients.find(c => c.id === clientId)?.name
+                      ? clients.find(c => c.id === clientId)!.name.slice(0, 26)
+                      : 'Preencher dados'}
+                  </span>
+                }
+              >
               <div>
-                <h4 className="font-bold text-slate-800 uppercase tracking-wider mb-2">1. Dados do Cliente e Técnico</h4>
+                <h4 className="font-bold text-slate-800 uppercase tracking-wider mb-2">Dados do Cliente e Técnico</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
@@ -3187,16 +3475,15 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
 
               {/* 2. Equipamento & Termo de Garantia */}
               <div>
-                <h4 className="font-bold text-slate-800 uppercase tracking-wider mb-2">2. Equipamento & Regras de Garantia</h4>
+                <h4 className="font-bold text-slate-800 uppercase tracking-wider mb-2">Equipamento & Regras de Garantia</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div className="sm:col-span-2">
                     <label className="block text-slate-600 mb-1 font-medium">Equipamento / Tanque / Reservatório *</label>
                     <input
                       type="text"
-                      required
                       value={equipmentType}
                       onChange={(e) => setEquipmentType(e.target.value)}
-                      className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg"
+                      className="w-full p-2 bg-white border border-slate-200 rounded-lg"
                     />
                   </div>
                   <div>
@@ -3205,7 +3492,7 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                       type="text"
                       value={equipmentSerial}
                       onChange={(e) => setEquipmentSerial(e.target.value)}
-                      className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-mono font-bold"
+                      className="w-full p-2 bg-white border border-slate-200 rounded-lg font-mono font-bold"
                     />
                   </div>
                   <div>
@@ -3213,8 +3500,9 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                     <select
                       value={warrantyPeriodDays}
                       onChange={(e) => setWarrantyPeriodDays(Number(e.target.value))}
-                      className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold"
+                      className="w-full p-2 bg-white border border-slate-200 rounded-lg font-semibold"
                     >
+                      <option value="0">Sem garantia definida</option>
                       <option value="90">90 dias (Padrão Serviços)</option>
                       <option value="180">180 dias (6 meses)</option>
                       <option value="365">365 dias (1 ano Reservatórios)</option>
@@ -3230,11 +3518,10 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                   <label className="block text-slate-600 mb-1 font-medium">Laudo Inicial / Descrição do Problema *</label>
                   <input
                     type="text"
-                    required
                     placeholder="Descreva o defeito informado ou objetivo da visita técnica..."
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg"
+                    className="w-full p-2 bg-white border border-slate-200 rounded-lg"
                   />
                 </div>
                 <div>
@@ -3243,10 +3530,11 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                     type="number"
                     value={visitFee}
                     onChange={(e) => setVisitFee(Number(e.target.value))}
-                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-mono font-bold"
+                    className="w-full p-2 bg-white border border-slate-200 rounded-lg font-mono font-bold"
                   />
                 </div>
               </div>
+              </OSCollapsibleSection>
 
               {/* Notificação / Feedback de Checklist e Serviços */}
               {checklistFeedback && (
@@ -3256,21 +3544,23 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                 </div>
               )}
 
-              {/* Mão de Obra & Serviços (Buscar Cadastrados + Serviços Avulsos) */}
-              <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200 space-y-3.5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center">
-                      <Wrench className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-slate-900 text-xs sm:text-sm">Mão de Obra & Serviços</h4>
-                      <p className="text-[11px] text-slate-500">Busque serviços cadastrados no catálogo ou adicione serviços avulsos</p>
-                    </div>
-                  </div>
-
+              {/* 2. Mão de Obra & Serviços (Collapsible) */}
+              <OSCollapsibleSection
+                title="2. Mão de Obra & Serviços"
+                subtitle="Busque serviços cadastrados no catálogo ou adicione serviços avulsos"
+                icon={<Wrench className="w-4 h-4" />}
+                iconBgClassName="bg-blue-100 text-blue-700"
+                isOpen={openSections.servicos}
+                onToggle={() => toggleOSSection('servicos')}
+                badge={
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200">
+                    {services.filter(s => s.name.trim() !== '').length} serv. · {formatBRL(modalServicesTotal)}
+                  </span>
+                }
+              >
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   {/* Mode switcher tabs */}
-                  <div className="flex flex-wrap items-center bg-white p-0.5 rounded-lg border border-slate-200 gap-1 self-start sm:self-auto">
+                  <div className="flex flex-wrap items-center bg-white p-0.5 rounded-lg border border-slate-200 gap-1">
                     <button
                       type="button"
                       onClick={() => setServiceAddMode('catalogo')}
@@ -3790,24 +4080,34 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                     </div>
                   )}
                 </div>
-              </div>
+              </OSCollapsibleSection>
 
-              {/* Peças e Materiais Aplicados */}
-              <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center">
-                      <Layers className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-slate-900 text-xs sm:text-sm">Peças & Materiais Aplicados</h4>
-                      <p className="text-[11px] text-slate-500">Busque produtos cadastrados no estoque ou adicione peças avulsas</p>
-                    </div>
+              {/* 3. Peças, Materiais & Listas (Collapsible) */}
+              <OSCollapsibleSection
+                title="3. Peças, Materiais & Listas"
+                subtitle="Produtos do estoque, peças avulsas, vendas vinculadas e listas de compra externa do cliente"
+                icon={<Layers className="w-4 h-4" />}
+                iconBgClassName="bg-indigo-100 text-indigo-700"
+                isOpen={openSections.materiais}
+                onToggle={() => toggleOSSection('materiais')}
+                badge={
+                  <div className="flex items-center gap-1.5">
+                    {clientMaterialLists.length > 0 && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[#53383e]/10 text-[#53383e]">
+                        {clientMaterialLists.length} lista(s) cliente
+                      </span>
+                    )}
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200">
+                      {parts.filter(p => p.name.trim() !== '').length} peça(s) · {formatBRL(modalPartsTotal)}
+                    </span>
                   </div>
+                }
+              >
+                <div className="flex justify-end">
                   <button 
                     type="button" 
                     onClick={handleAddPart} 
-                    className="flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-bold transition-colors cursor-pointer shadow-2xs self-start sm:self-auto"
+                    className="flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-bold transition-colors cursor-pointer shadow-2xs"
                   >
                     <Plus className="w-3.5 h-3.5" /> Peça Avulsa
                   </button>
@@ -4019,7 +4319,6 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                     })
                   )}
                 </div>
-              </div>
 
               {/* Feedback de ação do checklist de materiais */}
               {materialActionBanner && (
@@ -4191,27 +4490,31 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                   </div>
                 </div>
               )}
+              </OSCollapsibleSection>
 
-              {/* Checklist Técnico de Inspeção e Qualidade */}
-              <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                      <CheckSquare className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h4 className="font-bold text-slate-900 text-xs sm:text-sm">Checklist Técnico & Inspeção</h4>
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
-                          {checklists.length} itens ({checklists.filter(c => c.status === 'ok').length} OK / {checklists.filter(c => c.status === 'defeito').length} Defeito)
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-500">Checklists anexados aos serviços da OS e inspeções de vistoria técnica</p>
-                    </div>
-                  </div>
-
+              {/* 4. Checklist Técnico de Inspeção e Qualidade (SEMPRE inicia recolhido/fechado por padrão!) */}
+              <OSCollapsibleSection
+                title="4. Checklist Técnico & Inspeção"
+                subtitle="Clique para abrir e gerenciar itens de vistoria técnica vinculados aos serviços"
+                icon={<CheckSquare className="w-4 h-4" />}
+                iconBgClassName="bg-emerald-100 text-emerald-700"
+                isOpen={openSections.checklist}
+                onToggle={() => toggleOSSection('checklist')}
+                badge={
+                  checklists.length > 0 ? (
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      {checklists.length} {checklists.length === 1 ? 'item' : 'itens'} ({checklists.filter(c => c.status === 'ok').length} OK)
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200">
+                      Recolhido
+                    </span>
+                  )
+                }
+              >
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   {/* Checklist Actions Toolbar */}
-                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                  <div className="flex flex-wrap items-center gap-2">
                     {checklistTemplates.length > 0 && (
                       <div className="flex items-center gap-1 bg-white p-1 rounded-lg border border-slate-200 shadow-2xs">
                         <select
@@ -4417,55 +4720,256 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                     ))}
                   </div>
                 )}
-              </div>
+              </OSCollapsibleSection>
 
-              {/* Registro Fotográfico: Início (Antes dos Serviços) e Local de Entrega */}
-              <ServiceOrderPhotosPanel
-                entryPhotos={entryPhotos}
-                exitPhotos={exitPhotos}
-                onChangeEntryPhotos={setEntryPhotos}
-                onChangeExitPhotos={setExitPhotos}
-              />
-
-              {/* Desconto Flexível, Calculadora de Parcelas e Formas de Pagamento */}
-              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <span className="font-bold text-slate-800">Desconto Flexível (Nativo)</span>
-                    <div className="text-[11px] text-slate-500">Aplique desconto em moeda (R$) ou percentual (%)</div>
+              {/* 5. Descontos & Formas de Pagamento (Menu Colapsável Padronizado) */}
+              <OSCollapsibleSection
+                title="5. Descontos & Formas de Pagamento"
+                subtitle="Valor total em tempo real, 4 faixas de desconto personalizadas e divisão de parcelas/troco"
+                icon={<CreditCard className="w-4 h-4" />}
+                iconBgClassName="bg-[#53383e]/10 text-[#53383e]"
+                isOpen={openSections.pagamento}
+                onToggle={() => toggleOSSection('pagamento')}
+                accentBorderClassName={hasDiscountCeilingViolation ? 'border-rose-300' : 'border-slate-200'}
+                badge={
+                  <div className="flex items-center gap-1.5">
+                    {hasDiscountCeilingViolation && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 border border-rose-200">
+                        Limite excedido
+                      </span>
+                    )}
+                    <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-md bg-[#53383e] text-white tabular-nums">
+                      Total: {formatBRL(modalGrandTotal)}
+                    </span>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    <div className="flex rounded-lg border border-slate-200 overflow-hidden bg-white">
-                      <button
-                        type="button"
-                        onClick={() => setDiscountType('fixed')}
-                        className={`px-3 py-1 font-bold cursor-pointer ${discountType === 'fixed' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
-                      >
-                        R$ Moeda
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDiscountType('percent')}
-                        className={`px-3 py-1 font-bold cursor-pointer ${discountType === 'percent' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
-                      >
-                        % Percentual
-                      </button>
-                    </div>
-
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      placeholder="Valor"
-                      value={discountValue}
-                      onChange={(e) => setDiscountValue(Number(e.target.value))}
-                      className="w-24 p-1.5 bg-white border border-slate-200 rounded-lg font-mono font-bold tabular-nums"
-                    />
+                }
+              >
+                {/* Composição do Valor Total em Tempo Real */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 bg-white p-3 rounded-xl border border-slate-200">
+                  <div>
+                    <span className="text-[10px] font-semibold text-slate-500 block">Serviços</span>
+                    <span className="text-xs font-mono font-bold text-slate-800 tabular-nums">
+                      {formatBRL(modalServicesTotal)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-semibold text-slate-500 block">Materiais / Peças</span>
+                    <span className="text-xs font-mono font-bold text-slate-800 tabular-nums">
+                      {formatBRL(modalPartsTotal)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-semibold text-slate-500 block">Taxa Visita</span>
+                    <span className="text-xs font-mono font-bold text-slate-800 tabular-nums">
+                      {formatBRL(Number(visitFee || 0))}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-semibold text-slate-500 block">Descontos</span>
+                    <span className="text-xs font-mono font-bold text-rose-600 tabular-nums">
+                      -{formatBRL(modalDiscount)}
+                    </span>
+                  </div>
+                  <div className="col-span-2 sm:col-span-1 sm:text-right border-t sm:border-t-0 pt-1.5 sm:pt-0 border-slate-100">
+                    <span className="text-[10px] font-bold uppercase text-[#53383e] block">Total Líquido</span>
+                    <span className="text-sm font-mono font-extrabold text-[#53383e] tabular-nums">
+                      {formatBRL(modalGrandTotal)}
+                    </span>
                   </div>
                 </div>
 
-                {/* Resumo Financeiro em Tempo Real */}
+                {/* 4 Campos de Desconto Personalizados (Configurações) */}
+                {activeDiscountFields.length > 0 ? (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                          <Percent className="w-3.5 h-3.5 text-[#53383e]" />
+                          Faixas de Desconto para o Cliente
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          Respeite o teto configurado para cada faixa; valores acima do limite bloqueiam o salvamento.
+                        </span>
+                      </div>
+                      {customSlotsDiscountTotal > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDiscountSlotValues({});
+                            setDiscountValue(0);
+                          }}
+                          className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                        >
+                          Limpar descontos
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      {discountSlotBreakdown.map(({ slot, enteredValue, calculatedAmount, isOverLimit }) => {
+                        const maxLabel =
+                          slot.type === 'percent' ? `${slot.maxValue}%` : formatBRL(slot.maxValue);
+                        return (
+                          <div
+                            key={slot.id}
+                            className={`p-2.5 rounded-xl bg-white border transition-all space-y-2 ${
+                              isOverLimit
+                                ? 'border-rose-400 bg-rose-50/40 ring-1 ring-rose-300'
+                                : enteredValue > 0
+                                ? 'shadow-2xs'
+                                : 'border-slate-200'
+                            }`}
+                            style={{
+                              borderLeftWidth: '4px',
+                              borderLeftColor: isOverLimit ? '#e11d48' : slot.color,
+                              borderColor: !isOverLimit && enteredValue > 0 ? `${slot.color}80` : undefined
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className="inline-flex items-center gap-1.5 text-[11px] font-bold truncate"
+                                style={{ color: isOverLimit ? '#be123c' : slot.color }}
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: isOverLimit ? '#e11d48' : slot.color }}
+                                />
+                                {slot.label}
+                              </span>
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                                Máx: {maxLabel}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              <div className="relative flex-1">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step={slot.type === 'percent' ? '0.5' : '0.01'}
+                                  placeholder="0"
+                                  value={enteredValue === 0 ? '' : enteredValue}
+                                  onChange={(e) => {
+                                    const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                    setDiscountSlotValues(prev => ({
+                                      ...prev,
+                                      [slot.id]: val
+                                    }));
+                                    if (discountValue > 0) setDiscountValue(0);
+                                    setOsFormError(null);
+                                  }}
+                                  className={`w-full pr-7 pl-2 py-1.5 rounded-lg border text-xs font-mono font-bold tabular-nums focus:outline-none ${
+                                    isOverLimit
+                                      ? 'border-rose-400 bg-white text-rose-700'
+                                      : 'border-slate-200 bg-slate-50 focus:bg-white text-slate-900'
+                                  }`}
+                                />
+                                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400 pointer-events-none">
+                                  {slot.type === 'percent' ? '%' : 'R$'}
+                                </span>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextVal = enteredValue > 0 ? 0 : slot.maxValue;
+                                  setDiscountSlotValues(prev => ({
+                                    ...prev,
+                                    [slot.id]: nextVal
+                                  }));
+                                  if (discountValue > 0) setDiscountValue(0);
+                                  setOsFormError(null);
+                                }}
+                                className="px-2 py-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer shrink-0"
+                                style={{
+                                  borderColor: `${slot.color}40`,
+                                  backgroundColor: enteredValue > 0 ? '#f8fafc' : `${slot.color}14`,
+                                  color: enteredValue > 0 ? '#64748b' : slot.color
+                                }}
+                                title={enteredValue > 0 ? 'Zerar este desconto' : `Aplicar teto (${maxLabel})`}
+                              >
+                                {enteredValue > 0 ? 'Zerar' : 'Teto'}
+                              </button>
+                            </div>
+
+                            {isOverLimit ? (
+                              <div className="text-[10px] font-bold text-rose-700 flex items-center gap-1 leading-tight">
+                                <AlertCircle className="w-3 h-3 shrink-0" />
+                                <span>Excede o teto de {maxLabel}</span>
+                              </div>
+                            ) : calculatedAmount > 0 ? (
+                              <div
+                                className="text-[10px] font-mono font-semibold"
+                                style={{ color: slot.color }}
+                              >
+                                Desconto: -{formatBRL(calculatedAmount)}
+                              </div>
+                            ) : (
+                              <div className="text-[10px] text-slate-400">
+                                {slot.type === 'percent' ? 'Percentual sobre subtotal' : 'Valor fixo em reais'}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {customSlotsDiscountTotal === 0 && Number(discountValue) > 0 && (
+                      <div className="flex items-center justify-between px-3 py-1.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800">
+                        <span>
+                          Desconto anterior mantido nesta OS:{' '}
+                          <strong>
+                            {discountType === 'percent' ? `${discountValue}%` : formatBRL(discountValue)}
+                          </strong>{' '}
+                          (-{formatBRL(modalDiscount)})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDiscountValue(0)}
+                          className="font-bold text-rose-700 hover:underline cursor-pointer"
+                        >
+                          Remover
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <span className="font-bold text-slate-800">Desconto Flexível</span>
+                      <div className="text-[11px] text-slate-500">Aplique desconto em moeda (R$) ou percentual (%)</div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="flex rounded-lg border border-slate-200 overflow-hidden bg-white">
+                        <button
+                          type="button"
+                          onClick={() => setDiscountType('fixed')}
+                          className={`px-3 py-1 font-bold cursor-pointer ${discountType === 'fixed' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
+                        >
+                          R$ Moeda
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDiscountType('percent')}
+                          className={`px-3 py-1 font-bold cursor-pointer ${discountType === 'percent' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
+                        >
+                          % Percentual
+                        </button>
+                      </div>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="Valor"
+                        value={discountValue}
+                        onChange={(e) => setDiscountValue(Number(e.target.value))}
+                        className="w-24 p-1.5 bg-white border border-slate-200 rounded-lg font-mono font-bold tabular-nums"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Resumo Financeiro em Tempo Real (Total, Lançado, Pago, Restante / Troco) */}
                 {(() => {
                   const allocatedTotal = Number(payments.reduce((acc, p) => acc + Number(p.amount || 0), 0).toFixed(2));
                   const paidTotal = Number(
@@ -4473,6 +4977,8 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                   );
                   const diff = Number((modalGrandTotal - allocatedTotal).toFixed(2));
                   const isBalanced = Math.abs(diff) < 0.02;
+                  const hasCashSplit = payments.some(p => p.method === 'dinheiro' && Number(p.amount || 0) > 0);
+                  const changeAmount = diff < -0.01 ? Math.abs(diff) : 0;
 
                   return (
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-slate-200">
@@ -4489,7 +4995,7 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                       </div>
 
                       <div className="bg-white px-3 py-2 rounded-lg border border-slate-200">
-                        <div className="text-[10px] font-semibold text-slate-500">Total nas Parcelas</div>
+                        <div className="text-[10px] font-semibold text-slate-500">Total nas Formas</div>
                         <div className="text-sm font-bold font-mono tabular-nums text-slate-900">
                           {formatBRL(allocatedTotal)}
                         </div>
@@ -4512,20 +5018,32 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                         className={`px-3 py-2 rounded-lg border ${
                           isBalanced
                             ? 'bg-emerald-50 border-emerald-200'
+                            : changeAmount > 0 && hasCashSplit
+                            ? 'bg-blue-50 border-blue-200'
                             : 'bg-amber-50 border-amber-300'
                         }`}
                       >
                         <div className="text-[10px] font-semibold text-slate-600">
-                          {isBalanced ? 'Conferência' : diff > 0 ? 'Falta Alocar' : 'Valor Excedente'}
+                          {isBalanced
+                            ? 'Conferência'
+                            : diff > 0
+                            ? 'Restante a Alocar'
+                            : hasCashSplit
+                            ? 'Troco (Dinheiro)'
+                            : 'Valor Excedente'}
                         </div>
                         <div
                           className={`text-sm font-bold font-mono tabular-nums ${
-                            isBalanced ? 'text-emerald-700' : 'text-amber-800'
+                            isBalanced
+                              ? 'text-emerald-700'
+                              : changeAmount > 0 && hasCashSplit
+                              ? 'text-blue-700'
+                              : 'text-amber-800'
                           }`}
                         >
                           {isBalanced ? 'Total Conferido' : formatBRL(Math.abs(diff))}
                         </div>
-                        {!isBalanced && (
+                        {!isBalanced && !(changeAmount > 0 && hasCashSplit) && (
                           <button
                             type="button"
                             onClick={handleBalanceRemainingToLastPending}
@@ -4601,11 +5119,11 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                         onChange={(e) => setCalcEntryMethod(e.target.value as PaymentMethod)}
                         className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold"
                       >
-                        <option value="dinheiro">Dinheiro</option>
-                        <option value="pix">PIX</option>
-                        <option value="cartao_debito">Cartão de Débito</option>
-                        <option value="cartao_credito">Cartão de Crédito</option>
-                        <option value="boleto">Boleto Bancário</option>
+                        {SYSTEM_PAYMENT_METHODS.map(pm => (
+                          <option key={pm.value} value={pm.value}>
+                            {pm.label}
+                          </option>
+                        ))}
                       </select>
                     </div>
 
@@ -4662,12 +5180,11 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                         onChange={(e) => setCalcInstallmentMethod(e.target.value as PaymentMethod)}
                         className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold"
                       >
-                        <option value="cartao_credito">Cartão de Crédito</option>
-                        <option value="boleto">Boleto Bancário</option>
-                        <option value="pix">PIX</option>
-                        <option value="dinheiro">Dinheiro</option>
-                        <option value="cartao_debito">Cartão de Débito</option>
-                        <option value="faturado_30d">Faturado 30d</option>
+                        {SYSTEM_PAYMENT_METHODS.map(pm => (
+                          <option key={pm.value} value={pm.value}>
+                            {pm.label}
+                          </option>
+                        ))}
                       </select>
                     </div>
 
@@ -4821,12 +5338,11 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                                   }
                                   className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
                                 >
-                                  <option value="pix">PIX (Sem Taxa)</option>
-                                  <option value="dinheiro">Dinheiro</option>
-                                  <option value="cartao_credito">Cartão de Crédito</option>
-                                  <option value="cartao_debito">Cartão de Débito</option>
-                                  <option value="boleto">Boleto Bancário</option>
-                                  <option value="faturado_30d">Faturado 30d</option>
+                                  {SYSTEM_PAYMENT_METHODS.map(pm => (
+                                    <option key={pm.value} value={pm.value}>
+                                      {pm.label}
+                                    </option>
+                                  ))}
                                 </select>
                               </div>
 
@@ -4964,26 +5480,82 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                     </div>
                   )}
                 </div>
-              </div>
+              </OSCollapsibleSection>
 
-              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsNewModalOpen(false);
-                    setEditingOSId(null);
-                    setEditingOSCode('');
-                  }}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 text-xs font-semibold text-white bg-[#53383e] hover:bg-[#432c32] rounded-lg shadow-xs cursor-pointer"
-                >
-                  {editingOSId ? 'Salvar Alterações da OS' : 'Gerar Ordem de Serviço'}
-                </button>
+              {/* 6. Registro Fotográfico: Início (Antes dos Serviços) e Local de Entrega */}
+              <OSCollapsibleSection
+                title="6. Registro Fotográfico (Antes & Entrega)"
+                subtitle="Anexe fotos do equipamento antes dos serviços e na entrega"
+                icon={<Camera className="w-4 h-4" />}
+                iconBgClassName="bg-slate-200/80 text-slate-700"
+                isOpen={openSections.fotos}
+                onToggle={() => toggleOSSection('fotos')}
+                badge={
+                  entryPhotos.length + exitPhotos.length > 0 ? (
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                      {entryPhotos.length + exitPhotos.length} foto(s)
+                    </span>
+                  ) : null
+                }
+              >
+                <ServiceOrderPhotosPanel
+                  entryPhotos={entryPhotos}
+                  exitPhotos={exitPhotos}
+                  onChangeEntryPhotos={setEntryPhotos}
+                  onChangeExitPhotos={setExitPhotos}
+                />
+              </OSCollapsibleSection>
+
+              {/* Alerta Inline de Validação antes de salvar a OS */}
+              {osFormError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-900 font-semibold flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    {osFormError}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOsFormError(null)}
+                    className="text-rose-600 hover:text-rose-900 cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-slate-600">
+                  Valor Total da OS:{' '}
+                  <strong className="font-mono text-sm text-[#53383e] tabular-nums">
+                    {formatBRL(modalGrandTotal)}
+                  </strong>
+                  {modalDiscount > 0 && (
+                    <span className="ml-2 text-[11px] text-rose-600 font-mono">
+                      (Desc: -{formatBRL(modalDiscount)})
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsNewModalOpen(false);
+                      setEditingOSId(null);
+                      setEditingOSCode('');
+                      setOsFormError(null);
+                    }}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={hasDiscountCeilingViolation}
+                    className="px-5 py-2 text-xs font-semibold text-white bg-[#53383e] hover:bg-[#432c32] disabled:opacity-50 disabled:cursor-not-allowed rounded-lg shadow-xs cursor-pointer"
+                  >
+                    {editingOSId ? 'Salvar Alterações da OS' : 'Gerar Ordem de Serviço'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

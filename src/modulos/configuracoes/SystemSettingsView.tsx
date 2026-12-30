@@ -45,7 +45,8 @@ import {
 import { useApp, formatBRL } from '../../context/AppContext';
 import { UsersManagementPanel } from '../../components/UsersManagementPanel';
 import { AiSettingsTab } from './AiSettingsTab';
-import { CardBrand, CardMachineRate, CompanySettings, PaymentMethod, PixKeyType, UserRole, SequenceSettings, WarrantyPolicy, SelectiveBackupImportOptions } from '../../types';
+import { CardBrand, CardMachineRate, ClientDiscountFieldConfig, CompanySettings, PaymentMethod, PixKeyType, UserRole, SequenceSettings, WarrantyPolicy, SelectiveBackupImportOptions } from '../../types';
+import { normalizeClientDiscountFields } from '../../mockData';
 import { 
   defaultWhatsAppTemplates, 
   renderWhatsAppTemplate, 
@@ -127,12 +128,40 @@ export const SystemSettingsView: React.FC = () => {
   const [modulosEstado, setModulosEstado] = useState<Record<ModuloId, boolean>>(() => getEstadoModulos());
   const [auditSearch, setAuditSearch] = useState('');
   const [auditRoleFilter, setAuditRoleFilter] = useState<string>('todos');
-  const [formData, setFormData] = useState<CompanySettings>({ ...companySettings });
+  const [formData, setFormData] = useState<CompanySettings>({
+    ...companySettings,
+    discountFields: normalizeClientDiscountFields(companySettings.discountFields)
+  });
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
 
   React.useEffect(() => {
-    setFormData({ ...companySettings });
+    setFormData({
+      ...companySettings,
+      discountFields: normalizeClientDiscountFields(companySettings.discountFields)
+    });
   }, [companySettings]);
+
+  const QUICK_DISCOUNT_COLORS = [
+    '#0D9488',
+    '#059669',
+    '#2563EB',
+    '#7C3AED',
+    '#D97706',
+    '#EA580C',
+    '#DC2626',
+    '#53383E'
+  ];
+
+  const handleUpdateDiscountSlot = (
+    slotId: ClientDiscountFieldConfig['id'],
+    patch: Partial<ClientDiscountFieldConfig>
+  ) => {
+    const currentSlots = normalizeClientDiscountFields(formData.discountFields);
+    const updatedSlots = currentSlots.map(slot =>
+      slot.id === slotId ? { ...slot, ...patch } : slot
+    );
+    setFormData({ ...formData, discountFields: updatedSlots });
+  };
 
   React.useEffect(() => {
     const sync = () => setModulosEstado(getEstadoModulos());
@@ -1091,6 +1120,230 @@ export const SystemSettingsView: React.FC = () => {
                   <option value="faturado_30d">Faturado 30d</option>
                 </select>
               </div>
+            </div>
+
+            <div className="pt-2 border-t border-indigo-200/60 flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(formData.allowNegativeStock)}
+                  onChange={(e) =>
+                    setFormData({ ...formData, allowNegativeStock: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-[#53383e] rounded cursor-pointer"
+                />
+                <span>Permitir lançamento/venda de materiais com estoque insuficiente (estoque negativo)</span>
+              </label>
+              <span className="text-[11px] text-slate-500">
+                {formData.allowNegativeStock
+                  ? 'Permite confirmar mesmo sem saldo (com aviso)'
+                  : 'Alerta e solicita confirmação ao faltar estoque em OS/Venda'}
+              </span>
+            </div>
+          </div>
+
+          {/* FAIXAS / CAMPOS DE DESCONTO PARA O CLIENTE (4 SLOTS PERSONALIZÁVEIS) */}
+          <div className="p-4 sm:p-5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2">
+                <Percent className="w-4 h-4 text-[#53383e] shrink-0" />
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900">
+                    Faixas / Campos de Desconto para o Cliente (Desconto 1 a Desconto 4)
+                  </h3>
+                  <p className="text-[11px] text-slate-600">
+                    Configure até 4 faixas personalizadas com nome, tipo (% ou R$), teto permitido e cor de identificação exibida na Ordem de Serviço.
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 shrink-0">
+                {normalizeClientDiscountFields(formData.discountFields).filter(d => d.active).length} de 4 ativos
+              </span>
+            </div>
+
+            {/* Pré-visualização rápida dos badges ativos */}
+            <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                Pré-visualização na Ordem de Serviço
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {normalizeClientDiscountFields(formData.discountFields).map((slot) => (
+                  <div
+                    key={`preview-${slot.id}`}
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-opacity ${
+                      slot.active ? 'opacity-100' : 'opacity-40 line-through'
+                    }`}
+                    style={{
+                      borderColor: `${slot.color}55`,
+                      backgroundColor: `${slot.color}14`,
+                      color: slot.color
+                    }}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: slot.color }}
+                    />
+                    <span>{slot.label || `Desconto ${slot.slotNumber}`}</span>
+                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/80 text-slate-800 border border-slate-200/70">
+                      Máx:{' '}
+                      {slot.type === 'percent'
+                        ? `${slot.maxValue}%`
+                        : formatBRL(slot.maxValue)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Grid dos 4 slots configuráveis */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+              {normalizeClientDiscountFields(formData.discountFields).map((slot) => (
+                <div
+                  key={slot.id}
+                  className={`p-3.5 rounded-xl bg-white border transition-all space-y-3 ${
+                    slot.active ? 'border-slate-200 shadow-2xs' : 'border-slate-200/70 bg-slate-50/60 opacity-75'
+                  }`}
+                  style={{
+                    borderLeftWidth: '4px',
+                    borderLeftColor: slot.active ? slot.color : '#cbd5e1'
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="px-2 py-0.5 rounded text-[10px] font-bold text-white uppercase tracking-wider"
+                        style={{ backgroundColor: slot.color }}
+                      >
+                        Desconto {slot.slotNumber}
+                      </span>
+                      <span className="text-xs font-bold text-slate-800 truncate">
+                        {slot.label || `Desconto ${slot.slotNumber}`}
+                      </span>
+                    </div>
+
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={slot.active}
+                        onChange={(e) =>
+                          handleUpdateDiscountSlot(slot.id, { active: e.target.checked })
+                        }
+                        className="w-3.5 h-3.5 accent-[#53383e] rounded cursor-pointer"
+                      />
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          slot.active ? 'text-emerald-700' : 'text-slate-400'
+                        }`}
+                      >
+                        {slot.active ? 'Ativo' : 'Inativo'}
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <div className="sm:col-span-5">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Nome / Rótulo
+                      </label>
+                      <input
+                        type="text"
+                        value={slot.label}
+                        onChange={(e) =>
+                          handleUpdateDiscountSlot(slot.id, { label: e.target.value })
+                        }
+                        placeholder="Ex: Cortesia, À vista..."
+                        className="w-full px-2.5 py-1.5 bg-slate-50 focus:bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-900"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Tipo de Limite
+                      </label>
+                      <select
+                        value={slot.type}
+                        onChange={(e) =>
+                          handleUpdateDiscountSlot(slot.id, {
+                            type: e.target.value as 'percent' | 'fixed'
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 bg-slate-50 focus:bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800"
+                      >
+                        <option value="percent">% Percentual</option>
+                        <option value="fixed">R$ Valor Fixo</option>
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-3">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Teto ({slot.type === 'percent' ? '%' : 'R$'})
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={slot.type === 'percent' ? 100 : undefined}
+                        step={slot.type === 'percent' ? '0.5' : '0.01'}
+                        value={slot.maxValue}
+                        onChange={(e) =>
+                          handleUpdateDiscountSlot(slot.id, {
+                            maxValue: Math.max(0, parseFloat(e.target.value) || 0)
+                          })
+                        }
+                        className="w-full px-2 py-1.5 bg-slate-50 focus:bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-900 text-right"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Seletor de Cor Individual (Color Picker + Paleta Rápida + HEX) */}
+                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label
+                        className="relative w-7 h-7 rounded-lg border border-slate-300 overflow-hidden cursor-pointer shadow-2xs shrink-0"
+                        style={{ backgroundColor: slot.color }}
+                        title="Escolher cor personalizada"
+                      >
+                        <input
+                          type="color"
+                          value={slot.color}
+                          onChange={(e) =>
+                            handleUpdateDiscountSlot(slot.id, { color: e.target.value.toUpperCase() })
+                          }
+                          className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+                        />
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={7}
+                        value={slot.color}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          const prefixed = raw.startsWith('#') ? raw : `#${raw}`;
+                          handleUpdateDiscountSlot(slot.id, { color: prefixed.toUpperCase() });
+                        }}
+                        placeholder="#059669"
+                        className="w-20 px-2 py-1 bg-slate-50 border border-slate-200 rounded-md text-[11px] font-mono uppercase text-slate-700"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {QUICK_DISCOUNT_COLORS.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => handleUpdateDiscountSlot(slot.id, { color: hex })}
+                          className={`w-5 h-5 rounded-full border transition-transform cursor-pointer ${
+                            slot.color.toUpperCase() === hex.toUpperCase()
+                              ? 'scale-115 ring-2 ring-slate-900 ring-offset-1 border-white'
+                              : 'border-black/15 hover:scale-110'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                          title={`Aplicar cor ${hex}`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 

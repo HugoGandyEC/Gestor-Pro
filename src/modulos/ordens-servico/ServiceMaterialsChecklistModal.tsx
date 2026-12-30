@@ -194,9 +194,11 @@ export const ServiceMaterialsChecklistModal: React.FC<ServiceMaterialsChecklistM
     setPendingStockConfirm(null);
   };
 
+  const allowNegativeStock = Boolean(companySettings.allowNegativeStock);
+
   const handleActionAddToOS = (force = false) => {
     if (selectedRows.length === 0) return;
-    if (!force && insufficientStockItems.length > 0) {
+    if (!force && !allowNegativeStock && insufficientStockItems.length > 0) {
       setPendingStockConfirm('os');
       return;
     }
@@ -206,7 +208,7 @@ export const ServiceMaterialsChecklistModal: React.FC<ServiceMaterialsChecklistM
 
   const handleActionDirectSale = (force = false) => {
     if (selectedRows.length === 0) return;
-    if (!force && insufficientStockItems.length > 0) {
+    if (!force && !allowNegativeStock && insufficientStockItems.length > 0) {
       setPendingStockConfirm('sale');
       return;
     }
@@ -700,6 +702,9 @@ export const ServiceMaterialsChecklistModal: React.FC<ServiceMaterialsChecklistM
                         .join(' · ')}
                     </p>
                     <p className="text-[11px] mt-1 opacity-80">
+                      {allowNegativeStock
+                        ? 'Estoque negativo permitido nas Configurações — você pode lançar normalmente. '
+                        : ''}
                       Se optar por <strong>Gerar Lista para o Cliente (Compra Externa)</strong>, o estoque não é utilizado nem bloqueado.
                     </p>
                   </div>
