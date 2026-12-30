@@ -126,10 +126,10 @@ export const MODULOS_CATALOGO: ModuloDefinicao[] = [
   },
   {
     id: 'whatsappDesk',
-    nome: 'Atendimento WhatsApp',
+    nome: 'WhatsApp & IA (Em breve)',
     categoria: 'OPERAÇÕES',
     pasta: 'src/modulos/whatsapp-atendimento',
-    descricao: 'Central multiatendimento no mesmo WhatsApp com filas, roteamento, chatbot visual, melhoria de texto e transcrição de áudios com IA.'
+    descricao: 'Módulo de atendimento WhatsApp e Inteligência Artificial reservado para futuras atualizações (em breve será adicionado).'
   },
   {
     id: 'customerPortal',

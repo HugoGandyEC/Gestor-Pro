@@ -47,13 +47,6 @@ import { UsersManagementPanel } from '../../components/UsersManagementPanel';
 import { AiSettingsTab } from './AiSettingsTab';
 import { CardBrand, CardMachineRate, ClientDiscountFieldConfig, CompanySettings, PaymentMethod, PixKeyType, UserRole, SequenceSettings, WarrantyPolicy, SelectiveBackupImportOptions } from '../../types';
 import { normalizeClientDiscountFields } from '../../mockData';
-import { 
-  defaultWhatsAppTemplates, 
-  renderWhatsAppTemplate, 
-  sendWhatsAppMessage, 
-  formatWhatsAppNumber,
-  WhatsAppTemplate 
-} from '../../services/whatsappService';
 import {
   MODULOS_CATALOGO,
   MODULOS_CHANGED_EVENT,
@@ -616,68 +609,13 @@ export const SystemSettingsView: React.FC = () => {
   // Limpar Dados Modal State
   const [isClearAllModalOpen, setIsClearAllModalOpen] = useState(false);
 
-  // WhatsApp Configuration State
-  const [whatsappPhone, setWhatsappPhone] = useState<string>(() => {
-    return localStorage.getItem('gestaopro_whatsapp_phone') || companySettings.phone || '';
-  });
-  const [whatsappPixKey, setWhatsappPixKey] = useState<string>(() => {
-    return localStorage.getItem('gestaopro_whatsapp_pix') || companySettings.cnpj || '';
-  });
-  const [selectedTemplateTab, setSelectedTemplateTab] = useState<string>(defaultWhatsAppTemplates[0].id);
-  const [customTemplates, setCustomTemplates] = useState<WhatsAppTemplate[]>(() => {
-    const saved = localStorage.getItem('gestaopro_whatsapp_templates');
-    return saved ? JSON.parse(saved) : defaultWhatsAppTemplates;
-  });
-  const [testPhone, setTestPhone] = useState<string>('');
-  const [testSuccessMsg, setTestSuccessMsg] = useState<string | null>(null);
-
-  const handleSaveWhatsAppConfig = (e: React.FormEvent) => {
-    e.preventDefault();
-    localStorage.setItem('gestaopro_whatsapp_phone', whatsappPhone);
-    localStorage.setItem('gestaopro_whatsapp_pix', whatsappPixKey);
-    localStorage.setItem('gestaopro_whatsapp_templates', JSON.stringify(customTemplates));
-    setSaveSuccessMsg('Configurações e modelos do WhatsApp salvos com sucesso!');
-    setTimeout(() => setSaveSuccessMsg(null), 4000);
-  };
-
-  const handleTestWhatsAppSend = () => {
-    if (!testPhone.trim()) {
-      alert('Informe um número de telefone com DDD para testar o envio.');
-      return;
-    }
-    const tmpl = customTemplates.find(t => t.id === selectedTemplateTab) || customTemplates[0];
-    const preview = renderWhatsAppTemplate(tmpl.template, {
-      empresa: companySettings.companyName || 'MP Piscinas & Aquecedores',
-      cliente: 'Cliente Teste',
-      numero_os: 'OS-2026-999',
-      equipamento_servico: 'Manutenção de Bomba e Filtro Solar',
-      valor_total: 'R$ 750,00',
-      data_previsao: '12/11/2026',
-      tecnico: 'Ricardo Silveira',
-      endereco: 'Rua das Flores, 100 - Bairro Centro',
-      garantia: '90 dias',
-      status_pagamento: 'Aguardando Pagamento',
-      chave_pix: whatsappPixKey || companySettings.cnpj || 'chave@pix.com',
-      data_visita: '10/11/2026',
-      hora_visita: '14:30',
-      tipo_visita: 'Visita Técnica de Diagnóstico',
-      referencia_documento: 'Ordem de Serviço OS-2026-999',
-      numero_venda: 'VD-1099',
-      resumo_itens: '1x Cloro Granulado 10kg, 2x Pastilha Tricloro',
-      forma_pagamento: 'Pix'
-    });
-    sendWhatsAppMessage(testPhone, preview, 'api');
-    setTestSuccessMsg(`Disparo teste aberto no WhatsApp para ${testPhone}!`);
-    setTimeout(() => setTestSuccessMsg(null), 5000);
-  };
-
   const tabsConfig = [
     { id: 'company', label: 'Dados da Empresa / Emitente', icon: Building2 },
     { id: 'modulos', label: 'Módulos do Sistema', icon: Layers },
     { id: 'sequences', label: 'Numerações & Séries', icon: ListOrdered },
     { id: 'warranty', label: 'Garantias & Serviços Atrelados', icon: ShieldCheck },
-    { id: 'whatsapp', label: 'Integração WhatsApp', icon: MessageSquare },
-    { id: 'ai', label: 'Inteligência Artificial', icon: Sparkles },
+    { id: 'whatsapp', label: 'WhatsApp (Em breve)', icon: MessageSquare },
+    { id: 'ai', label: 'Inteligência Artificial (Em breve)', icon: Sparkles },
     { id: 'themes', label: 'Temas & Identidade Visual', icon: Palette },
     { id: 'cardRates', label: 'Taxas de Maquininha por Bandeira', icon: CreditCard },
     { id: 'fiscal', label: 'Ambiente Fiscal & NF-e', icon: FileText },
@@ -2352,198 +2290,54 @@ export const SystemSettingsView: React.FC = () => {
         <UsersManagementPanel />
       )}
 
-      {/* TAB: INTEGRAÇÃO WHATSAPP */}
+      {/* TAB: INTEGRAÇÃO WHATSAPP (EM BREVE) */}
       {activeTab === 'whatsapp' && (
         <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-6">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold">
-                <MessageSquare className="w-5 h-5 text-emerald-600" />
+              <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                <MessageSquare className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-slate-900">Integração WhatsApp & Mensagens Automáticas</h2>
+                <h2 className="text-base font-bold text-slate-900">Integração WhatsApp</h2>
                 <p className="text-xs text-slate-500">
-                  Configure o número oficial da empresa, chave Pix padrão e personalize os modelos de mensagens para orçamentos, ordens de serviço, agendamentos e cobranças.
+                  A configuração integrada do módulo WhatsApp e automações será disponibilizada em breve.
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-lg border border-emerald-200">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              WhatsApp Web / API Ativo
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-50 text-amber-800 text-xs font-bold rounded-lg border border-amber-200 self-start sm:self-center">
+              <Clock className="w-3.5 h-3.5" />
+              Em breve será adicionado
             </div>
           </div>
 
-          {testSuccessMsg && (
-            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>{testSuccessMsg}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSaveWhatsAppConfig} className="space-y-6">
-            {/* Parâmetros Gerais */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50/70 p-4 rounded-xl border border-slate-200">
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1">
-                  WhatsApp Oficial da Empresa (com DDD)
-                </label>
-                <div className="relative">
-                  <Phone className="w-4 h-4 text-emerald-600 absolute left-3 top-2.5" />
-                  <input
-                    type="text"
-                    placeholder="Ex: (11) 98765-4321"
-                    value={whatsappPhone}
-                    onChange={(e) => setWhatsappPhone(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 bg-white"
-                  />
-                </div>
-                <span className="text-[10px] text-slate-400 mt-0.5 block">
-                  Utilizado como remetente oficial para contato e orçamentos.
-                </span>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1">
-                  Chave Pix Padrão para Cobranças
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ex: CNPJ 00.000.000/0001-00 ou chave aleatória"
-                  value={whatsappPixKey}
-                  onChange={(e) => setWhatsappPixKey(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 bg-white font-mono"
-                />
-                <span className="text-[10px] text-slate-400 mt-0.5 block">
-                  Inserida automaticamente nas mensagens de cobrança e recibos.
-                </span>
-              </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50/70 p-4 rounded-xl border border-dashed border-slate-300">
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">
+                WhatsApp Oficial da Empresa
+              </label>
+              <input
+                type="text"
+                disabled
+                value=""
+                placeholder="Em breve será adicionado"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white/70 text-slate-400 cursor-not-allowed"
+              />
             </div>
 
-            {/* Modelos de Mensagens (Templates) */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    Modelos de Mensagens Automáticas (Templates)
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Selecione o evento para personalizar o texto padrão que será enviado ao cliente.
-                  </p>
-                </div>
-              </div>
-
-              {/* Selector Tabs for Templates */}
-              <div className="flex flex-wrap gap-2">
-                {customTemplates.map(tmpl => {
-                  const isSelected = tmpl.id === selectedTemplateTab;
-                  return (
-                    <button
-                      type="button"
-                      key={tmpl.id}
-                      onClick={() => setSelectedTemplateTab(tmpl.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                        isSelected
-                          ? 'bg-emerald-600 text-white font-bold shadow-xs'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
-                    >
-                      {tmpl.title}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Template Editor */}
-              {(() => {
-                const activeTmpl = customTemplates.find(t => t.id === selectedTemplateTab) || customTemplates[0];
-                return (
-                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-800">
-                        {activeTmpl.title}
-                      </span>
-                      <span className="text-[10px] text-slate-500 italic">
-                        {activeTmpl.description}
-                      </span>
-                    </div>
-
-                    <textarea
-                      rows={5}
-                      value={activeTmpl.template}
-                      onChange={(e) => {
-                        const newText = e.target.value;
-                        setCustomTemplates(prev => prev.map(t => t.id === activeTmpl.id ? { ...t, template: newText } : t));
-                      }}
-                      className="w-full p-3 text-xs bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-500 font-sans leading-relaxed"
-                    />
-
-                    {/* Supported tags pills */}
-                    <div className="text-[11px] text-slate-600 space-y-1">
-                      <span className="font-semibold text-slate-700 block">Variáveis dinâmicas suportadas (clique para copiar):</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {[
-                          '{cliente}', '{empresa}', '{numero_os}', '{equipamento_servico}', 
-                          '{valor_total}', '{data_previsao}', '{tecnico}', '{endereco}', 
-                          '{garantia}', '{chave_pix}', '{data_visita}', '{hora_visita}', '{numero_venda}'
-                        ].map(tag => (
-                          <span
-                            key={tag}
-                            onClick={() => {
-                              navigator.clipboard.writeText(tag);
-                              alert(`Variável ${tag} copiada! Cole no texto acima.`);
-                            }}
-                            className="px-2 py-0.5 bg-white border border-slate-200 rounded text-[10px] font-mono text-emerald-700 cursor-pointer hover:bg-emerald-50"
-                            title="Clique para copiar"
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">
+                Mensagens Automáticas &amp; Disparo Integrado
+              </label>
+              <input
+                type="text"
+                disabled
+                value=""
+                placeholder="Em breve será adicionado"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white/70 text-slate-400 cursor-not-allowed"
+              />
             </div>
-
-            {/* Test Sender Sandbox */}
-            <div className="bg-emerald-50/50 p-4 rounded-xl border border-emerald-200 space-y-3">
-              <h4 className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
-                <Send className="w-3.5 h-3.5 text-emerald-600" />
-                Simulador de Teste de Disparo WhatsApp
-              </h4>
-              <p className="text-[11px] text-slate-600">
-                Digite um número de WhatsApp com DDD e envie uma mensagem simulada para verificar a formatação em tempo real no seu WhatsApp.
-              </p>
-              <div className="flex flex-col sm:flex-row items-center gap-2">
-                <input
-                  type="text"
-                  placeholder="(11) 99999-8888"
-                  value={testPhone}
-                  onChange={(e) => setTestPhone(e.target.value)}
-                  className="w-full sm:w-64 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                />
-                <button
-                  type="button"
-                  onClick={handleTestWhatsAppSend}
-                  className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  Testar Disparo no WhatsApp
-                </button>
-              </div>
-            </div>
-
-            {/* Save Button */}
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="submit"
-                className="flex items-center gap-2 px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg shadow-xs transition-colors cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                Salvar Configurações do WhatsApp
-              </button>
-            </div>
-          </form>
+          </div>
         </div>
       )}
 

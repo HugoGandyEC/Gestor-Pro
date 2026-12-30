@@ -69,7 +69,8 @@ import {
   ServiceMaterialTemplateItem,
   ServiceOrderClientMaterialList,
   LinkedServiceOrderSaleRef,
-  AppliedServiceOrderDiscount
+  AppliedServiceOrderDiscount,
+  ClientDiscountFieldConfig
 } from '../../types';
 import { normalizeClientDiscountFields } from '../../mockData';
 import { ServiceOrderPrintTemplate } from './ServiceOrderPrintTemplate';
@@ -960,7 +961,6 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     () => configuredDiscountFields.filter(f => f.active),
     [configuredDiscountFields]
   );
-  const [discountSlotValues, setDiscountSlotValues] = useState<Record<string, number>>({});
   const [adminDiscountAuth, setAdminDiscountAuth] = useState<{
     authorizerName: string;
     authorizedAt: string;
@@ -1011,37 +1011,83 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   const modalPartsTotal = calculatePartsTotal();
   const modalSubtotal = calculateSubtotal();
 
-  const discountSlotBreakdown = React.useMemo(() => {
-    return activeDiscountFields.map(slot => {
-      const enteredValue = Math.max(0, Number(discountSlotValues[slot.id] || 0));
-      const isApplied = enteredValue > 0;
-      const calculatedAmount =
-        slot.type === 'percent'
-          ? Number(((modalSubtotal * enteredValue) / 100).toFixed(2))
-          : Number(enteredValue.toFixed(2));
-      const isOverLimit = slot.maxValue > 0 && enteredValue > slot.maxValue + 0.0001;
-      const isAtLimit =
-        slot.maxValue > 0 &&
-        enteredValue >= slot.maxValue - 0.0001 &&
-        !isOverLimit;
+  const rawDiscountValue = Math.max(0, Number(discountValue) || 0);
+
+  const calculateDiscountAmount = (subtotal: number) => {
+    const val = Math.max(0, Number(discountValue) || 0);
+    if (val <= 0) return 0;
+    const raw = discountType === 'percent' ? (subtotal * val) / 100 : val;
+    return Math.min(subtotal, Number(raw.toFixed(2)));
+  };
+
+  const singleDiscountEvaluation = React.useMemo(() => {
+    const enteredValue = Math.max(0, Number(discountValue) || 0);
+    const isApplied = enteredValue > 0;
+    const calculatedAmount =
+      discountType === 'percent'
+        ? Number(((modalSubtotal * enteredValue) / 100).toFixed(2))
+        : Number(enteredValue.toFixed(2));
+
+    const configuredWithLimit = activeDiscountFields.filter(t => Number(t.maxValue || 0) > 0);
+    if (configuredWithLimit.length === 0) {
       return {
-        slot,
         enteredValue,
         isApplied,
         calculatedAmount,
-        isAtLimit,
-        isOverLimit
+        matchedTier: null as ClientDiscountFieldConfig | null,
+        highestTier: null as ClientDiscountFieldConfig | null,
+        highestLimitLabel: '',
+        isAtMaxLimit: false,
+        isOverMaxLimit: false
       };
-    });
-  }, [activeDiscountFields, discountSlotValues, modalSubtotal]);
+    }
 
-  const currentDiscountSnapshotKey = React.useMemo(
-    () => discountSlotBreakdown.map(d => `${d.slot.id}:${d.enteredValue}`).join('|'),
-    [discountSlotBreakdown]
-  );
+    const useMonetaryScale = modalSubtotal > 0;
+    const candidateTiers = useMonetaryScale
+      ? configuredWithLimit
+      : configuredWithLimit.some(t => t.type === discountType)
+      ? configuredWithLimit.filter(t => t.type === discountType)
+      : configuredWithLimit;
 
-  const hasDiscountAtMax = discountSlotBreakdown.some(d => d.isAtLimit);
-  const hasDiscountCeilingViolation = discountSlotBreakdown.some(d => d.isOverLimit);
+    const evaluatedTiers = candidateTiers
+      .map(tier => {
+        const threshold = useMonetaryScale
+          ? tier.type === 'percent'
+            ? Number(((modalSubtotal * tier.maxValue) / 100).toFixed(2))
+            : Number(tier.maxValue.toFixed(2))
+          : Number(tier.maxValue.toFixed(4));
+        const maxLabel =
+          tier.type === 'percent' ? `${tier.maxValue}%` : formatBRL(tier.maxValue);
+        return { tier, threshold, maxLabel };
+      })
+      .sort((a, b) => a.threshold - b.threshold);
+
+    const comparedValue = useMonetaryScale ? calculatedAmount : enteredValue;
+    const tolerance = useMonetaryScale ? 0.01 : 0.0001;
+    const highest = evaluatedTiers[evaluatedTiers.length - 1];
+    const matched = isApplied
+      ? evaluatedTiers.find(item => comparedValue <= item.threshold + tolerance) || null
+      : null;
+    const isOverMaxLimit = isApplied && comparedValue > highest.threshold + tolerance;
+    const isAtMaxLimit =
+      isApplied && !isOverMaxLimit && comparedValue >= highest.threshold - tolerance;
+
+    return {
+      enteredValue,
+      isApplied,
+      calculatedAmount,
+      matchedTier: matched?.tier || null,
+      highestTier: highest.tier,
+      highestLimitLabel: highest.maxLabel,
+      isAtMaxLimit,
+      isOverMaxLimit
+    };
+  }, [activeDiscountFields, discountType, discountValue, modalSubtotal]);
+
+  const currentDiscountSnapshotKey = `${discountType}:${rawDiscountValue}:${modalSubtotal.toFixed(2)}`;
+
+  const hasDiscountAtMax = singleDiscountEvaluation.isAtMaxLimit;
+  const hasDiscountCeilingViolation = singleDiscountEvaluation.isOverMaxLimit;
   const isDiscountOverrideAuthorized = Boolean(
     hasDiscountCeilingViolation &&
       adminDiscountAuth &&
@@ -1072,37 +1118,6 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     setAdminDiscountAuthError(null);
     setShowAdminDiscountModal(false);
     setOsFormError(null);
-  };
-
-  const customSlotsDiscountTotal = Number(
-    discountSlotBreakdown.reduce((sum, d) => sum + d.calculatedAmount, 0).toFixed(2)
-  );
-
-  const calculateDiscountAmount = (subtotal: number) => {
-    if (activeDiscountFields.length > 0) {
-      const slotsSum = activeDiscountFields.reduce((sum, slot) => {
-        const val = Math.max(0, Number(discountSlotValues[slot.id] || 0));
-        const amt = slot.type === 'percent' ? (subtotal * val) / 100 : val;
-        return sum + amt;
-      }, 0);
-      if (slotsSum > 0) {
-        return Math.min(subtotal, Number(slotsSum.toFixed(2)));
-      }
-      // Retrocompatibilidade com OS antiga que tinha discountValue sem appliedDiscounts
-      if (Number(discountValue) > 0) {
-        const legacy =
-          discountType === 'percent'
-            ? (subtotal * (Number(discountValue) || 0)) / 100
-            : Number(discountValue) || 0;
-        return Math.min(subtotal, Number(legacy.toFixed(2)));
-      }
-      return 0;
-    }
-    const native =
-      discountType === 'percent'
-        ? (subtotal * (Number(discountValue) || 0)) / 100
-        : Number(discountValue) || 0;
-    return Math.min(subtotal, Number(native.toFixed(2)));
   };
 
   const modalDiscount = calculateDiscountAmount(modalSubtotal);
@@ -1381,7 +1396,6 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     setClientMaterialLists([]);
     setLinkedMaterialSales([]);
     setMaterialActionBanner(null);
-    setDiscountSlotValues({});
     setAdminDiscountAuth(null);
     setShowAdminDiscountModal(false);
     setAdminDiscountPassword('');
@@ -1419,15 +1433,17 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     setEquipmentYear(os.equipmentYear || '');
     setWarrantyPeriodDays(os.warrantyPeriodDays || 90);
     setVisitFee(os.visitFee || 0);
-    setDiscountType(os.discountType || 'fixed');
-    setDiscountValue(os.appliedDiscounts && os.appliedDiscounts.length > 0 ? 0 : (os.discountValue || 0));
-    const restoredSlots: Record<string, number> = {};
-    if (os.appliedDiscounts && os.appliedDiscounts.length > 0) {
-      os.appliedDiscounts.forEach(ad => {
-        restoredSlots[ad.fieldId] = Number(ad.value || 0);
-      });
+    if (os.appliedDiscounts && os.appliedDiscounts.length === 1) {
+      setDiscountType(os.appliedDiscounts[0].type || os.discountType || 'fixed');
+      setDiscountValue(Number(os.appliedDiscounts[0].value || os.discountValue || 0));
+    } else if (os.appliedDiscounts && os.appliedDiscounts.length > 1) {
+      setDiscountType('fixed');
+      const totalApplied = os.appliedDiscounts.reduce((acc, ad) => acc + Number(ad.calculatedAmount || 0), 0);
+      setDiscountValue(Number(os.calculatedDiscount || totalApplied || 0));
+    } else {
+      setDiscountType(os.discountType || 'fixed');
+      setDiscountValue(Number(os.discountValue || 0));
     }
-    setDiscountSlotValues(restoredSlots);
     setAdminDiscountAuth(null);
     setShowAdminDiscountModal(false);
     setAdminDiscountPassword('');
@@ -1709,15 +1725,11 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
       return;
     }
 
-    const violatedSlot = discountSlotBreakdown.find(d => d.isOverLimit);
-    if (violatedSlot && !isDiscountOverrideAuthorized) {
+    if (singleDiscountEvaluation.isOverMaxLimit && !isDiscountOverrideAuthorized) {
       setOpenSections(prev => ({ ...prev, pagamento: true }));
-      const maxLabel =
-        violatedSlot.slot.type === 'percent'
-          ? `${violatedSlot.slot.maxValue}%`
-          : formatBRL(violatedSlot.slot.maxValue);
+      const ceilingRef = singleDiscountEvaluation.highestLimitLabel || 'limite configurado';
       setOsFormError(
-        `O desconto "${violatedSlot.slot.label}" ultrapassou o limite máximo permitido (${maxLabel}). Informe a senha do administrador para autorizar ou ajuste o valor.`
+        `O desconto informado ultrapassou o limite máximo permitido (${ceilingRef}). Informe a senha do administrador para autorizar ou ajuste o valor.`
       );
       setAdminDiscountPassword('');
       setAdminDiscountAuthError(null);
@@ -1768,22 +1780,33 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
       }
     }
 
-    const appliedDiscountsToSave: AppliedServiceOrderDiscount[] = discountSlotBreakdown
-      .filter(d => d.enteredValue > 0 && d.calculatedAmount > 0)
-      .map(d => ({
-        fieldId: d.slot.id,
-        label: d.slot.label,
-        type: d.slot.type,
-        value: d.enteredValue,
-        calculatedAmount: d.calculatedAmount,
-        color: d.slot.color,
-        maxValue: d.slot.maxValue
-      }));
+    const appliedDiscountsToSave: AppliedServiceOrderDiscount[] =
+      rawDiscountValue > 0 && calculatedDiscount > 0
+        ? [
+            {
+              fieldId:
+                singleDiscountEvaluation.matchedTier?.id ||
+                singleDiscountEvaluation.highestTier?.id ||
+                'single_discount',
+              label: singleDiscountEvaluation.matchedTier
+                ? singleDiscountEvaluation.matchedTier.label
+                : singleDiscountEvaluation.isOverMaxLimit
+                ? 'Desconto Autorizado (Admin)'
+                : 'Desconto',
+              type: discountType,
+              value: rawDiscountValue,
+              calculatedAmount: calculatedDiscount,
+              color: singleDiscountEvaluation.matchedTier?.color || '#e11d48',
+              maxValue:
+                singleDiscountEvaluation.matchedTier?.maxValue ||
+                singleDiscountEvaluation.highestTier?.maxValue ||
+                0
+            }
+          ]
+        : [];
 
-    const effectiveDiscountType: 'fixed' | 'percent' =
-      appliedDiscountsToSave.length > 0 ? 'fixed' : discountType;
-    const effectiveDiscountValue =
-      appliedDiscountsToSave.length > 0 ? calculatedDiscount : Number(discountValue);
+    const effectiveDiscountType: 'fixed' | 'percent' = discountType;
+    const effectiveDiscountValue = rawDiscountValue;
 
     const clientAddrObj = clientObj.addresses?.find(a => a.id === selectedAddressId) || 
       clientObj.addresses?.find(a => a.isDefault) || 
@@ -4792,8 +4815,8 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
 
               {/* 5. Descontos & Formas de Pagamento (Menu Colapsável Padronizado) */}
               <OSCollapsibleSection
-                title="5. Descontos & Formas de Pagamento"
-                subtitle="Valor total em tempo real, 4 faixas de desconto personalizadas e divisão de parcelas/troco"
+                title="5. Desconto & Formas de Pagamento"
+                subtitle="Valor total em tempo real, campo único de desconto com alertas visuais e divisão de parcelas/troco"
                 icon={<CreditCard className="w-4 h-4" />}
                 iconBgClassName="bg-[#53383e]/10 text-[#53383e]"
                 isOpen={openSections.pagamento}
@@ -4865,400 +4888,320 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
                   </div>
                 </div>
 
-                {/* 4 Campos de Desconto Personalizados (Configurações) */}
-                {activeDiscountFields.length > 0 ? (
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="font-bold text-slate-800 flex items-center gap-1.5">
-                          <Percent className="w-3.5 h-3.5 text-[#53383e]" />
-                          Faixas de Desconto para o Cliente
-                        </span>
-                        <span className="text-[11px] text-slate-500">
-                          A cor da faixa só é ativada quando o desconto é aplicado. Ao atingir ou ultrapassar o teto, há alerta e liberação por senha do administrador.
-                        </span>
-                      </div>
-                      {customSlotsDiscountTotal > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDiscountSlotValues({});
-                            setDiscountValue(0);
-                            setAdminDiscountAuth(null);
-                            setOsFormError(null);
-                          }}
-                          className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
-                        >
-                          Limpar descontos
-                        </button>
-                      )}
-                    </div>
+                {/* Campo Único de Desconto com Alertas Visuais por Cor e Autorização do Administrador */}
+                {(() => {
+                  const {
+                    enteredValue,
+                    isApplied,
+                    calculatedAmount,
+                    matchedTier,
+                    highestLimitLabel,
+                    isAtMaxLimit,
+                    isOverMaxLimit
+                  } = singleDiscountEvaluation;
+                  const isBlockedOverLimit = isOverMaxLimit && !isDiscountOverrideAuthorized;
+                  const isApprovedOverLimit = isOverMaxLimit && isDiscountOverrideAuthorized;
+                  const activeVisualColor = isBlockedOverLimit
+                    ? '#e11d48'
+                    : isApprovedOverLimit
+                    ? '#059669'
+                    : matchedTier?.color || '#53383e';
+                  const showHoverAlert = isAtMaxLimit || isOverMaxLimit;
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                      {discountSlotBreakdown.map(({ slot, enteredValue, isApplied, calculatedAmount, isAtLimit, isOverLimit }) => {
-                        const maxLabel =
-                          slot.type === 'percent' ? `${slot.maxValue}%` : formatBRL(slot.maxValue);
-                        const isBlockedOverLimit = isOverLimit && !isDiscountOverrideAuthorized;
-                        const isApprovedOverLimit = isOverLimit && isDiscountOverrideAuthorized;
-                        const showHoverAlert = isAtLimit || isOverLimit;
+                  const containerStyle: React.CSSProperties = isBlockedOverLimit
+                    ? {
+                        borderLeftWidth: '4px',
+                        borderLeftColor: '#e11d48'
+                      }
+                    : isApprovedOverLimit
+                    ? {
+                        borderLeftWidth: '4px',
+                        borderLeftColor: '#059669'
+                      }
+                    : isApplied && matchedTier
+                    ? {
+                        borderLeftWidth: '4px',
+                        borderLeftColor: matchedTier.color,
+                        borderColor: `${matchedTier.color}99`,
+                        backgroundColor: `${matchedTier.color}12`
+                      }
+                    : {};
 
-                        const cardStyle: React.CSSProperties = isBlockedOverLimit
-                          ? {
-                              borderLeftWidth: '4px',
-                              borderLeftColor: '#e11d48'
-                            }
-                          : isApplied
-                          ? {
-                              borderLeftWidth: '4px',
-                              borderLeftColor: slot.color,
-                              borderColor: `${slot.color}99`,
-                              backgroundColor: `${slot.color}12`
-                            }
-                          : {};
-
-                        return (
+                  return (
+                    <div className="space-y-2">
+                      <div
+                        className={`group relative p-3 rounded-xl border transition-all ${
+                          isBlockedOverLimit
+                            ? 'border-rose-400 bg-rose-50/70 ring-1 ring-rose-300'
+                            : isApprovedOverLimit
+                            ? 'border-emerald-300 bg-emerald-50/60'
+                            : isApplied
+                            ? 'shadow-2xs'
+                            : 'bg-white border-slate-200'
+                        }`}
+                        style={containerStyle}
+                      >
+                        {/* Hover de Alerta Visual quando chega ao limite máximo ou exige senha do admin */}
+                        {showHoverAlert && (
                           <div
-                            key={slot.id}
-                            className={`group relative p-2.5 rounded-xl border transition-all space-y-2 ${
+                            role="tooltip"
+                            className={`pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-72 max-w-[90vw] p-2.5 rounded-xl shadow-xl border z-30 text-[11px] leading-snug ${
                               isBlockedOverLimit
-                                ? 'border-rose-400 bg-rose-50/55 ring-1 ring-rose-300'
-                                : isApplied
-                                ? 'shadow-2xs'
-                                : 'bg-white border-slate-200'
+                                ? 'bg-rose-950 text-rose-50 border-rose-700'
+                                : isApprovedOverLimit
+                                ? 'bg-emerald-950 text-emerald-50 border-emerald-700'
+                                : 'bg-amber-950 text-amber-50 border-amber-700'
                             }`}
-                            style={cardStyle}
                           >
-                            {/* Hover de Alerta quando atinge ou ultrapassa o desconto máximo */}
-                            {showHoverAlert && (
-                              <div
-                                role="tooltip"
-                                className={`pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-60 max-w-[85vw] p-2.5 rounded-xl shadow-xl border z-30 text-[11px] leading-snug ${
-                                  isBlockedOverLimit
-                                    ? 'bg-rose-950 text-rose-50 border-rose-700'
+                            <div className="flex items-start gap-1.5">
+                              {isBlockedOverLimit ? (
+                                <Lock className="w-3.5 h-3.5 text-rose-300 shrink-0 mt-0.5" />
+                              ) : isApprovedOverLimit ? (
+                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0 mt-0.5" />
+                              ) : (
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                              )}
+                              <div>
+                                <div className="font-bold">
+                                  {isBlockedOverLimit
+                                    ? `Limite excedido (${highestLimitLabel})`
                                     : isApprovedOverLimit
-                                    ? 'bg-emerald-950 text-emerald-50 border-emerald-700'
-                                    : 'bg-amber-950 text-amber-50 border-amber-700'
-                                }`}
-                              >
-                                <div className="flex items-start gap-1.5">
-                                  {isBlockedOverLimit ? (
-                                    <Lock className="w-3.5 h-3.5 text-rose-300 shrink-0 mt-0.5" />
-                                  ) : isApprovedOverLimit ? (
-                                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0 mt-0.5" />
-                                  ) : (
-                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
-                                  )}
-                                  <div>
-                                    <div className="font-bold">
-                                      {isBlockedOverLimit
-                                        ? `Teto máximo excedido (${maxLabel})`
-                                        : isApprovedOverLimit
-                                        ? `Desconto acima do teto liberado`
-                                        : `Desconto máximo atingido (${maxLabel})`}
-                                    </div>
-                                    <div className="text-[10px] opacity-90 mt-0.5">
-                                      {isBlockedOverLimit
-                                        ? 'Este valor ultrapassa o limite configurado. Informe a senha do administrador para autorizar.'
-                                        : isApprovedOverLimit
-                                        ? `Autorizado por ${adminDiscountAuth?.authorizerName || 'Administrador'}.`
-                                        : 'Você chegou ao limite máximo permitido para esta faixa. Valores maiores exigem senha do administrador.'}
-                                    </div>
-                                  </div>
+                                    ? 'Desconto acima do limite autorizado'
+                                    : `Limite máximo atingido (${highestLimitLabel})`}
                                 </div>
-                                <div
-                                  className={`w-2.5 h-2.5 rotate-45 absolute left-1/2 -translate-x-1/2 -bottom-1.5 border-r border-b ${
-                                    isBlockedOverLimit
-                                      ? 'bg-rose-950 border-rose-700'
-                                      : isApprovedOverLimit
-                                      ? 'bg-emerald-950 border-emerald-700'
-                                      : 'bg-amber-950 border-amber-700'
-                                  }`}
-                                />
-                              </div>
-                            )}
-
-                            <div className="flex items-center justify-between gap-1">
-                              <span
-                                className={`inline-flex items-center gap-1.5 text-[11px] font-bold truncate ${
-                                  !isApplied ? 'text-slate-700' : ''
-                                }`}
-                                style={
-                                  isBlockedOverLimit
-                                    ? { color: '#be123c' }
-                                    : isApplied
-                                    ? { color: slot.color }
-                                    : undefined
-                                }
-                              >
-                                <span
-                                  className={`w-2 h-2 rounded-full shrink-0 ${
-                                    !isApplied ? 'bg-slate-300' : ''
-                                  }`}
-                                  style={
-                                    isBlockedOverLimit
-                                      ? { backgroundColor: '#e11d48' }
-                                      : isApplied
-                                      ? { backgroundColor: slot.color }
-                                      : undefined
-                                  }
-                                />
-                                {slot.label}
-                              </span>
-                              <span
-                                className={`inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
-                                  isBlockedOverLimit
-                                    ? 'bg-rose-100 text-rose-700 font-bold'
-                                    : isAtLimit
-                                    ? 'bg-amber-100 text-amber-800 font-bold'
+                                <div className="text-[10px] opacity-90 mt-0.5">
+                                  {isBlockedOverLimit
+                                    ? 'Este desconto ultrapassa o teto configurado e precisa de autorização com senha de administrador.'
                                     : isApprovedOverLimit
-                                    ? 'bg-emerald-100 text-emerald-700 font-bold'
-                                    : 'bg-slate-100 text-slate-600'
+                                    ? `Liberado por ${adminDiscountAuth?.authorizerName || 'Administrador'}.`
+                                    : 'Você atingiu o limite máximo configurado no sistema. Valores acima exigem senha do administrador.'}
+                                </div>
+                              </div>
+                            </div>
+                            <div
+                              className={`w-2.5 h-2.5 rotate-45 absolute left-1/2 -translate-x-1/2 -bottom-1.5 border-r border-b ${
+                                isBlockedOverLimit
+                                  ? 'bg-rose-950 border-rose-700'
+                                  : isApprovedOverLimit
+                                  ? 'bg-emerald-950 border-emerald-700'
+                                  : 'bg-amber-950 border-amber-700'
+                              }`}
+                            />
+                          </div>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`font-bold flex items-center gap-1.5 ${
+                                  !isApplied ? 'text-slate-800' : ''
                                 }`}
+                                style={isApplied ? { color: activeVisualColor } : undefined}
                               >
-                                {isBlockedOverLimit ? (
-                                  <Lock className="w-2.5 h-2.5" />
-                                ) : isAtLimit ? (
-                                  <AlertTriangle className="w-2.5 h-2.5" />
-                                ) : null}
-                                Máx: {maxLabel}
+                                <Percent className="w-3.5 h-3.5 shrink-0" />
+                                Desconto
                               </span>
+
+                              {isApplied && matchedTier && !isOverMaxLimit && (
+                                <span
+                                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold border"
+                                  style={{
+                                    color: matchedTier.color,
+                                    borderColor: `${matchedTier.color}66`,
+                                    backgroundColor: '#ffffff'
+                                  }}
+                                >
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: matchedTier.color }}
+                                  />
+                                  {matchedTier.label}
+                                  {isAtMaxLimit && ' · Limite máximo'}
+                                </span>
+                              )}
+
+                              {isBlockedOverLimit && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-600 text-white">
+                                  <Lock className="w-2.5 h-2.5" />
+                                  Requer senha do administrador
+                                </span>
+                              )}
+
+                              {isApprovedOverLimit && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-600 text-white">
+                                  <ShieldCheck className="w-2.5 h-2.5" />
+                                  Autorizado ({adminDiscountAuth?.authorizerName})
+                                </span>
+                              )}
                             </div>
 
-                            <div className="flex items-center gap-1.5">
-                              <div className="relative flex-1">
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step={slot.type === 'percent' ? '0.5' : '0.01'}
-                                  placeholder="0"
-                                  value={enteredValue === 0 ? '' : enteredValue}
-                                  onChange={(e) => {
-                                    const val = Math.max(0, parseFloat(e.target.value) || 0);
-                                    setDiscountSlotValues(prev => ({
-                                      ...prev,
-                                      [slot.id]: val
-                                    }));
-                                    if (discountValue > 0) setDiscountValue(0);
-                                    setOsFormError(null);
-                                  }}
-                                  className={`w-full pr-7 pl-2 py-1.5 rounded-lg border text-xs font-mono font-bold tabular-nums focus:outline-none ${
-                                    isBlockedOverLimit
-                                      ? 'border-rose-400 bg-white text-rose-700'
-                                      : isApplied
-                                      ? 'bg-white text-slate-900'
-                                      : 'border-slate-200 bg-slate-50 focus:bg-white text-slate-900'
-                                  }`}
-                                  style={
-                                    isApplied && !isBlockedOverLimit
-                                      ? { borderColor: `${slot.color}99` }
-                                      : undefined
-                                  }
-                                />
-                                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400 pointer-events-none">
-                                  {slot.type === 'percent' ? '%' : 'R$'}
+                            <div className="text-[11px] mt-0.5">
+                              {isBlockedOverLimit ? (
+                                <span className="font-semibold text-rose-700">
+                                  Limite máximo ({highestLimitLabel}) excedido · Desconto: -{formatBRL(calculatedAmount)}
                                 </span>
-                              </div>
+                              ) : isApprovedOverLimit ? (
+                                <span className="font-semibold text-emerald-700">
+                                  Desconto acima do teto liberado · -{formatBRL(calculatedAmount)}
+                                </span>
+                              ) : isAtMaxLimit ? (
+                                <span className="font-semibold text-amber-800 inline-flex items-center gap-1">
+                                  <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                                  Desconto máximo atingido ({highestLimitLabel}) · -{formatBRL(calculatedAmount)}
+                                </span>
+                              ) : isApplied ? (
+                                <span
+                                  className="font-mono font-bold"
+                                  style={{ color: activeVisualColor }}
+                                >
+                                  Desconto aplicado: -{formatBRL(calculatedAmount)}
+                                </span>
+                              ) : (
+                                <span className="text-slate-500">
+                                  Informe o desconto em % ou R$ (as cores de alerta ativam automaticamente ao aplicar).
+                                </span>
+                              )}
+                            </div>
+                          </div>
 
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex rounded-lg border border-slate-200 overflow-hidden bg-white">
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const nextVal = enteredValue > 0 ? 0 : slot.maxValue;
-                                  setDiscountSlotValues(prev => ({
-                                    ...prev,
-                                    [slot.id]: nextVal
-                                  }));
-                                  if (discountValue > 0) setDiscountValue(0);
+                                  setDiscountType('percent');
                                   setOsFormError(null);
                                 }}
-                                className={`px-2 py-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer shrink-0 ${
-                                  !isApplied
-                                    ? 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                                    : ''
+                                className={`px-2.5 py-1.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                                  discountType === 'percent'
+                                    ? 'bg-slate-900 text-white'
+                                    : 'text-slate-600 hover:bg-slate-50'
                                 }`}
-                                style={
-                                  isApplied
-                                    ? {
-                                        borderColor: isBlockedOverLimit ? '#fda4af' : `${slot.color}66`,
-                                        backgroundColor: '#ffffff',
-                                        color: isBlockedOverLimit ? '#be123c' : slot.color
-                                      }
-                                    : undefined
-                                }
-                                title={enteredValue > 0 ? 'Zerar este desconto' : `Aplicar teto (${maxLabel})`}
                               >
-                                {enteredValue > 0 ? 'Zerar' : 'Teto'}
+                                %
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDiscountType('fixed');
+                                  setOsFormError(null);
+                                }}
+                                className={`px-2.5 py-1.5 text-[11px] font-bold cursor-pointer transition-colors ${
+                                  discountType === 'fixed'
+                                    ? 'bg-slate-900 text-white'
+                                    : 'text-slate-600 hover:bg-slate-50'
+                                }`}
+                              >
+                                R$
                               </button>
                             </div>
 
-                            {isBlockedOverLimit ? (
-                              <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-rose-700 leading-tight">
-                                <span className="inline-flex items-center gap-1 min-w-0 truncate">
-                                  <Lock className="w-3 h-3 shrink-0" />
-                                  <span className="truncate">Exige senha admin</span>
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setAdminDiscountPassword('');
-                                    setAdminDiscountAuthError(null);
-                                    setShowAdminDiscountModal(true);
-                                  }}
-                                  className="px-1.5 py-0.5 rounded bg-rose-600 text-white hover:bg-rose-700 cursor-pointer shrink-0"
-                                >
-                                  Liberar
-                                </button>
-                              </div>
-                            ) : isApprovedOverLimit ? (
-                              <div className="space-y-0.5">
-                                <div
-                                  className="text-[10px] font-mono font-bold"
-                                  style={{ color: slot.color }}
-                                >
-                                  Desconto: -{formatBRL(calculatedAmount)}
-                                </div>
-                                <div className="text-[10px] font-bold text-emerald-700 flex items-center gap-1 leading-tight">
-                                  <ShieldCheck className="w-3 h-3 shrink-0" />
-                                  <span className="truncate">Liberado pelo Admin</span>
-                                </div>
-                              </div>
-                            ) : isAtLimit ? (
-                              <div className="space-y-0.5">
-                                <div
-                                  className="text-[10px] font-mono font-bold"
-                                  style={{ color: slot.color }}
-                                >
-                                  Desconto: -{formatBRL(calculatedAmount)}
-                                </div>
-                                <div className="text-[10px] font-bold text-amber-700 flex items-center gap-1 leading-tight">
-                                  <AlertTriangle className="w-3 h-3 shrink-0" />
-                                  <span className="truncate">Desconto máximo atingido</span>
-                                </div>
-                              </div>
-                            ) : calculatedAmount > 0 ? (
-                              <div
-                                className="text-[10px] font-mono font-bold"
-                                style={{ color: slot.color }}
+                            <div className="relative w-32">
+                              <input
+                                type="number"
+                                min="0"
+                                step={discountType === 'percent' ? '0.5' : '0.01'}
+                                placeholder="0"
+                                value={enteredValue === 0 ? '' : enteredValue}
+                                onChange={(e) => {
+                                  const val = Math.max(0, parseFloat(e.target.value) || 0);
+                                  setDiscountValue(val);
+                                  setOsFormError(null);
+                                }}
+                                className={`w-full pr-7 pl-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold tabular-nums focus:outline-none ${
+                                  isBlockedOverLimit
+                                    ? 'border-rose-400 bg-white text-rose-700'
+                                    : isApplied
+                                    ? 'bg-white text-slate-900'
+                                    : 'border-slate-200 bg-slate-50 focus:bg-white text-slate-900'
+                                }`}
+                                style={
+                                  isApplied && !isBlockedOverLimit && !isApprovedOverLimit && matchedTier
+                                    ? { borderColor: `${matchedTier.color}99` }
+                                    : undefined
+                                }
+                              />
+                              <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400 pointer-events-none">
+                                {discountType === 'percent' ? '%' : 'R$'}
+                              </span>
+                            </div>
+
+                            {isApplied && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDiscountValue(0);
+                                  setAdminDiscountAuth(null);
+                                  setOsFormError(null);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border border-slate-200 bg-white text-slate-600 hover:text-rose-700 hover:border-rose-200 cursor-pointer"
+                                title="Remover desconto"
                               >
-                                Desconto: -{formatBRL(calculatedAmount)}
-                              </div>
-                            ) : (
-                              <div className="text-[10px] text-slate-400">
-                                {slot.type === 'percent' ? 'Percentual sobre subtotal' : 'Valor fixo em reais'}
-                              </div>
+                                Zerar
+                              </button>
                             )}
                           </div>
-                        );
-                      })}
-                    </div>
+                        </div>
+                      </div>
 
-                    {requiresAdminDiscountApproval && (
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-800">
-                        <div className="flex items-start gap-2">
-                          <Lock className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-bold">
-                              Desconto acima do teto máximo configurado
-                            </div>
-                            <div className="text-[10px] text-rose-700">
-                              Para aplicar e salvar este desconto acima do limite, informe a senha do administrador ou reduza o valor ao teto permitido.
+                      {/* Alerta visual de limite que exige senha do administrador */}
+                      {requiresAdminDiscountApproval && (
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 bg-rose-50 border border-rose-300 rounded-xl text-[11px] text-rose-800">
+                          <div className="flex items-start gap-2">
+                            <Lock className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                            <div>
+                              <div className="font-bold">
+                                Alerta de Limite: precisa de autorização com senha de administrador
+                              </div>
+                              <div className="text-[10px] text-rose-700">
+                                O desconto aplicado ultrapassa o teto máximo configurado ({highestLimitLabel}). Informe a senha do administrador para liberar ou ajuste o valor.
+                              </div>
                             </div>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdminDiscountPassword('');
+                              setAdminDiscountAuthError(null);
+                              setShowAdminDiscountModal(true);
+                            }}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] cursor-pointer shrink-0 shadow-2xs"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>Autorizar com Senha do Admin</span>
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAdminDiscountPassword('');
-                            setAdminDiscountAuthError(null);
-                            setShowAdminDiscountModal(true);
-                          }}
-                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] cursor-pointer shrink-0 shadow-2xs"
-                        >
-                          <KeyRound className="w-3.5 h-3.5" />
-                          <span>Autorizar com Senha do Admin</span>
-                        </button>
-                      </div>
-                    )}
+                      )}
 
-                    {isDiscountOverrideAuthorized && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-800">
-                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                          Desconto acima do limite autorizado por{' '}
-                          <strong>{adminDiscountAuth?.authorizerName}</strong>.
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setAdminDiscountAuth(null)}
-                          className="text-[11px] font-bold text-slate-600 hover:text-rose-700 hover:underline cursor-pointer"
-                        >
-                          Revogar autorização
-                        </button>
-                      </div>
-                    )}
+                      {isDiscountOverrideAuthorized && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-800">
+                          <span className="inline-flex items-center gap-1.5 font-semibold">
+                            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                            Desconto acima do limite autorizado por{' '}
+                            <strong>{adminDiscountAuth?.authorizerName}</strong>.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setAdminDiscountAuth(null)}
+                            className="text-[11px] font-bold text-slate-600 hover:text-rose-700 hover:underline cursor-pointer"
+                          >
+                            Revogar autorização
+                          </button>
+                        </div>
+                      )}
 
-                    {!hasDiscountCeilingViolation && hasDiscountAtMax && (
-                      <div className="flex items-center gap-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800">
-                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                        <span>
-                          <strong>Atenção:</strong> o desconto atingiu o teto máximo permitido. Para conceder acima deste limite será exigida a <strong>senha do administrador</strong>.
-                        </span>
-                      </div>
-                    )}
-
-                    {customSlotsDiscountTotal === 0 && Number(discountValue) > 0 && (
-                      <div className="flex items-center justify-between px-3 py-1.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800">
-                        <span>
-                          Desconto anterior mantido nesta OS:{' '}
-                          <strong>
-                            {discountType === 'percent' ? `${discountValue}%` : formatBRL(discountValue)}
-                          </strong>{' '}
-                          (-{formatBRL(modalDiscount)})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setDiscountValue(0)}
-                          className="font-bold text-rose-700 hover:underline cursor-pointer"
-                        >
-                          Remover
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <span className="font-bold text-slate-800">Desconto Flexível</span>
-                      <div className="text-[11px] text-slate-500">Aplique desconto em moeda (R$) ou percentual (%)</div>
+                      {!hasDiscountCeilingViolation && hasDiscountAtMax && (
+                        <div className="flex items-center gap-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span>
+                            <strong>Atenção:</strong> o desconto atingiu o teto máximo permitido ({highestLimitLabel}). Valores acima exigem <strong>senha do administrador</strong>.
+                          </span>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex items-center gap-2">
-                      <div className="flex rounded-lg border border-slate-200 overflow-hidden bg-white">
-                        <button
-                          type="button"
-                          onClick={() => setDiscountType('fixed')}
-                          className={`px-3 py-1 font-bold cursor-pointer ${discountType === 'fixed' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
-                        >
-                          R$ Moeda
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDiscountType('percent')}
-                          className={`px-3 py-1 font-bold cursor-pointer ${discountType === 'percent' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
-                        >
-                          % Percentual
-                        </button>
-                      </div>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        placeholder="Valor"
-                        value={discountValue}
-                        onChange={(e) => setDiscountValue(Number(e.target.value))}
-                        className="w-24 p-1.5 bg-white border border-slate-200 rounded-lg font-mono font-bold tabular-nums"
-                      />
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Resumo Financeiro em Tempo Real (Total, Lançado, Pago, Restante / Troco) */}
                 {(() => {
@@ -5907,37 +5850,24 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
             <div className="p-5 space-y-3.5 text-xs">
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5">
                 <div className="text-[11px] font-bold text-slate-700">
-                  Faixa(s) acima do teto permitido:
+                  Desconto acima do teto permitido:
                 </div>
-                {discountSlotBreakdown
-                  .filter(d => d.isOverLimit)
-                  .map(d => {
-                    const maxLabel =
-                      d.slot.type === 'percent'
-                        ? `${d.slot.maxValue}%`
-                        : formatBRL(d.slot.maxValue);
-                    const appliedLabel =
-                      d.slot.type === 'percent'
-                        ? `${d.enteredValue}%`
-                        : formatBRL(d.enteredValue);
-                    return (
-                      <div
-                        key={d.slot.id}
-                        className="flex items-center justify-between text-[11px] bg-white px-2.5 py-1.5 rounded-lg border border-rose-200"
-                      >
-                        <span className="font-bold text-slate-800 flex items-center gap-1.5">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: d.slot.color }}
-                          />
-                          {d.slot.label}
-                        </span>
-                        <span className="font-mono font-bold text-rose-700">
-                          {appliedLabel} <span className="text-slate-400 font-normal">(Máx: {maxLabel})</span>
-                        </span>
-                      </div>
-                    );
-                  })}
+                <div className="flex items-center justify-between text-[11px] bg-white px-2.5 py-1.5 rounded-lg border border-rose-200">
+                  <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-rose-600 shrink-0" />
+                    Desconto na OS
+                  </span>
+                  <span className="font-mono font-bold text-rose-700">
+                    {discountType === 'percent'
+                      ? `${rawDiscountValue}% (-${formatBRL(modalDiscount)})`
+                      : formatBRL(rawDiscountValue)}{' '}
+                    {singleDiscountEvaluation.highestLimitLabel && (
+                      <span className="text-slate-400 font-normal">
+                        (Máx: {singleDiscountEvaluation.highestLimitLabel})
+                      </span>
+                    )}
+                  </span>
+                </div>
               </div>
 
               <div>
