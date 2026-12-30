@@ -278,7 +278,9 @@ const MainLayout: React.FC = () => {
         <main className="flex-1 p-3 sm:p-6 lg:p-8 min-w-0 overflow-y-auto flex flex-col justify-between">
           <div className="flex-1">
             <ApiFeedbackBanner />
-            {renderCurrentView()}
+            <ErrorBoundary key={activeTab} inline>
+              {renderCurrentView()}
+            </ErrorBoundary>
           </div>
           {/* Rodapé das telas do sistema com versionamento */}
           <SystemFooter onOpenDoc={() => setIsDocModalOpen(true)} />

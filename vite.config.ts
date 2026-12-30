@@ -14,7 +14,7 @@ export default defineConfig(() => {
     build: {
       outDir: 'dist',
       sourcemap: false,
-      target: 'es2022',
+      target: 'es2020',
       chunkSizeWarningLimit: 1200,
       rollupOptions: {
         output: {

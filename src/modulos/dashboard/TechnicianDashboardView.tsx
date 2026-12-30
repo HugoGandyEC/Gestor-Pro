@@ -50,12 +50,15 @@ export const TechnicianDashboardView: React.FC<TechnicianDashboardViewProps> = (
 
   // Encontrar técnicos na lista de funcionários
   const technicianEmployees = useMemo(() => {
-    const list = employees.filter(e => 
-      e.role.toLowerCase().includes('técnico') || 
-      e.role.toLowerCase().includes('tecnico') || 
-      e.role.toLowerCase().includes('campo') ||
-      e.role.toLowerCase().includes('instalador')
-    );
+    const list = employees.filter(e => {
+      const roleStr = String(e?.role || '').toLowerCase();
+      return (
+        roleStr.includes('técnico') ||
+        roleStr.includes('tecnico') ||
+        roleStr.includes('campo') ||
+        roleStr.includes('instalador')
+      );
+    });
     return list.length > 0 ? list : employees;
   }, [employees]);
 
@@ -68,10 +71,11 @@ export const TechnicianDashboardView: React.FC<TechnicianDashboardViewProps> = (
   // Seletor de técnico ativo (padrão: o usuário logado ou o primeiro técnico Carlos Silva)
   const [adminSimulatedTechId, setAdminSimulatedTechId] = useState<string>(() => {
     if (currentUser?.name) {
-      const match = technicianEmployees.find(e => 
-        e.name.toLowerCase().includes(currentUser.name.toLowerCase()) ||
-        currentUser.name.toLowerCase().includes(e.name.toLowerCase())
-      );
+      const userLower = String(currentUser.name || '').toLowerCase();
+      const match = technicianEmployees.find(e => {
+        const empLower = String(e?.name || '').toLowerCase();
+        return empLower.includes(userLower) || userLower.includes(empLower);
+      });
       if (match) return match.id;
     }
     return technicianEmployees[0]?.id || employees[0]?.id || 'emp-1';
@@ -120,9 +124,9 @@ export const TechnicianDashboardView: React.FC<TechnicianDashboardViewProps> = (
     let dailyFees = 0;
 
     completedOrders.forEach(os => {
-      const srvTotal = os.services.reduce((acc, s) => acc + Number(s.price || 0), 0);
+      const srvTotal = (os.services || []).reduce((acc, s) => acc + Number(s?.price || 0), 0);
       commission += (srvTotal * commissionRate);
-      if (Number(os.visitFee || 0) > 0 || os.kmDriven > 0) {
+      if (Number(os.visitFee || 0) > 0 || Number(os.kmDriven || 0) > 0) {
         dailyFees += dailyFeeRate;
       }
     });
@@ -140,9 +144,9 @@ export const TechnicianDashboardView: React.FC<TechnicianDashboardViewProps> = (
     let dailyFees = 0;
 
     pendingOrders.forEach(os => {
-      const srvTotal = os.services.reduce((acc, s) => acc + Number(s.price || 0), 0);
+      const srvTotal = (os.services || []).reduce((acc, s) => acc + Number(s?.price || 0), 0);
       commission += (srvTotal * commissionRate);
-      if (Number(os.visitFee || 0) > 0 || os.kmDriven > 0) {
+      if (Number(os.visitFee || 0) > 0 || Number(os.kmDriven || 0) > 0) {
         dailyFees += dailyFeeRate;
       }
     });

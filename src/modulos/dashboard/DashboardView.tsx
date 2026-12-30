@@ -48,6 +48,23 @@ interface DashboardViewProps {
 type PeriodMode = 'dia' | 'mes' | 'ano';
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpenNewOS, onOpenOrdersByStatus }) => {
+  const { currentRole } = useApp();
+
+  // Se o perfil logado for Técnico, exibe exclusivamente a tela de serviços e remuneração técnica (sem financeiro da empresa)
+  if (currentRole === 'tecnico') {
+    return <TechnicianDashboardView onNavigate={onNavigate} />;
+  }
+
+  return (
+    <ExecutiveDashboardView
+      onNavigate={onNavigate}
+      onOpenNewOS={onOpenNewOS}
+      onOpenOrdersByStatus={onOpenOrdersByStatus}
+    />
+  );
+};
+
+const ExecutiveDashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpenNewOS, onOpenOrdersByStatus }) => {
   const { 
     monthlyFinancialSummary, 
     selectedMonthYear, 
@@ -58,14 +75,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpen
     vehicles, 
     vehicleExpenses,
     generalExpenses,
-    employees,
-    currentRole
+    employees
   } = useApp();
-
-  // Se o perfil logado for Técnico, exibe exclusivamente a tela de serviços e remuneração técnica (sem financeiro da empresa)
-  if (currentRole === 'tecnico') {
-    return <TechnicianDashboardView onNavigate={onNavigate} />;
-  }
 
   // Period mode: 'dia' (por dia), 'mes' (por mês), 'ano' (por ano)
   const [periodMode, setPeriodMode] = useState<PeriodMode>('mes');
@@ -107,9 +118,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpen
 
     serviceOrders.forEach(os => {
       // Calculate total order value
-      const srvTotal = os.services.reduce((a, s) => a + s.price, 0);
-      const prtTotal = os.parts.reduce((a, p) => a + (p.price * p.quantity), 0);
-      const osTotal = Math.max(0, (srvTotal + prtTotal + (os.visitFee || 0)) - (os.calculatedDiscount || 0));
+      const srvTotal = (os.services || []).reduce((a, s) => a + Number(s?.price || 0), 0);
+      const prtTotal = (os.parts || []).reduce((a, p) => a + (Number(p?.price || 0) * Number(p?.quantity || 1)), 0);
+      const osTotal = Math.max(0, (srvTotal + prtTotal + Number(os.visitFee || 0)) - Number(os.calculatedDiscount || 0));
 
       totalValue += osTotal;
 
@@ -290,11 +301,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpen
     // 1. Peças aplicadas em Ordens de Serviço válidas (exclui canceladas e orçamentos abertos)
     serviceOrders.forEach(os => {
       if (os.status === 'cancelada' || os.status === 'orcamento_aberto') return;
-      os.parts.forEach(part => {
-        const key = part.name.trim();
+      (os.parts || []).forEach(part => {
+        const key = String(part?.name || '').trim();
+        if (!key) return;
         const existing = productMap.get(key) || {
           id: part.productId || key,
-          name: part.name,
+          name: key,
           quantity: 0,
           totalRevenue: 0,
           category: 'Peças & Instalação'
@@ -308,11 +320,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpen
     // 2. Vendas Diretas de Balcão
     directSales.forEach(sale => {
       if (sale.status === 'cancelada') return;
-      sale.items.forEach(item => {
-        const key = item.name.trim();
+      (sale.items || []).forEach(item => {
+        const key = String(item?.name || '').trim();
+        if (!key) return;
         const existing = productMap.get(key) || {
           id: item.productId || key,
-          name: item.name,
+          name: key,
           quantity: 0,
           totalRevenue: 0,
           category: 'Venda de Balcão'
@@ -337,17 +350,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onOpen
 
     serviceOrders.forEach(os => {
       if (os.status === 'cancelada' || os.status === 'orcamento_aberto') return;
-      os.services.forEach(srv => {
-        const key = srv.name.trim();
+      (os.services || []).forEach(srv => {
+        const key = String(srv?.name || '').trim();
+        if (!key) return;
         const existing = serviceMap.get(key) || {
-          id: srv.id,
-          name: srv.name,
+          id: srv.id || key,
+          name: key,
           executions: 0,
           totalHours: 0,
           totalRevenue: 0
         };
         existing.executions += 1;
-        existing.totalHours += srv.hours || 0;
+        existing.totalHours += Number(srv.hours || 0);
         existing.totalRevenue += Number(srv.price || 0);
         serviceMap.set(key, existing);
       });

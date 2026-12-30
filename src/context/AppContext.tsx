@@ -105,7 +105,8 @@ import {
   initialProductSubcategories,
   initialProductBrands,
   initialProductTags,
-  initialAppointments
+  initialAppointments,
+  normalizeClientDiscountFields
 } from '../mockData';
 import { buildDemoServiceOrdersDataset } from '../data/demoServiceOrdersDataset';
 import { 
@@ -627,15 +628,40 @@ function runZeroAbsolutoMigrationOnce() {
 
 runZeroAbsolutoMigrationOnce();
 
+const VALID_USER_ROLES: UserRole[] = ['admin', 'colaborador', 'tecnico', 'contador', 'cliente', 'vendedor'];
+
+const sanitizeServiceOrderRecord = (raw: ServiceOrder): ServiceOrder => ({
+  ...raw,
+  code: String(raw?.code || ''),
+  clientName: String(raw?.clientName || ''),
+  clientPhone: String(raw?.clientPhone || ''),
+  description: String(raw?.description || ''),
+  services: Array.isArray(raw?.services) ? raw.services : [],
+  parts: Array.isArray(raw?.parts) ? raw.parts : [],
+  payments: Array.isArray(raw?.payments) ? raw.payments : [],
+  checklists: Array.isArray(raw?.checklists) ? raw.checklists : []
+});
+
+const sanitizeDirectSaleRecord = (raw: DirectSale): DirectSale => ({
+  ...raw,
+  code: String(raw?.code || ''),
+  clientName: String(raw?.clientName || ''),
+  items: Array.isArray(raw?.items) ? raw.items : [],
+  payments: Array.isArray(raw?.payments) ? raw.payments : []
+});
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
     try {
       const saved = localStorage.getItem(KEYS.AUTH_USER);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed && parsed.id) {
+        if (parsed && typeof parsed === 'object' && parsed.id) {
           const { password: _ignoredPassword, ...safeUser } = parsed;
-          return safeUser as AuthUser;
+          const safeRole: UserRole = VALID_USER_ROLES.includes(safeUser.role)
+            ? safeUser.role
+            : 'admin';
+          return { ...safeUser, role: safeRole } as AuthUser;
         }
       }
     } catch {}
@@ -653,12 +679,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [currentRole, setCurrentRole] = useState<UserRole>(() => {
-    try {
-      const saved = localStorage.getItem(KEYS.ROLE);
-      return (saved as UserRole) || (currentUser?.role || 'admin');
-    } catch {
-      return currentUser?.role || 'admin';
+    if (currentUser?.role && VALID_USER_ROLES.includes(currentUser.role)) {
+      return currentUser.role;
     }
+    try {
+      const saved = localStorage.getItem(KEYS.ROLE) as UserRole | null;
+      if (saved && VALID_USER_ROLES.includes(saved)) {
+        return saved;
+      }
+    } catch {}
+    return 'admin';
   });
 
   useEffect(() => {
@@ -1034,54 +1064,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const fetchSingle = async (key: ApiResourceKey): Promise<number> => {
         switch (key) {
           case 'serviceOrders': {
-            const data = await erpApi.serviceOrders.list();
-            setServiceOrders(data);
-            return data.length;
+            const raw = await erpApi.serviceOrders.list();
+            const safe = Array.isArray(raw) ? raw.filter(Boolean).map(sanitizeServiceOrderRecord) : [];
+            setServiceOrders(safe);
+            return safe.length;
           }
           case 'directSales': {
-            const data = await erpApi.directSales.list();
-            setDirectSales(data);
-            return data.length;
+            const raw = await erpApi.directSales.list();
+            const safe = Array.isArray(raw) ? raw.filter(Boolean).map(sanitizeDirectSaleRecord) : [];
+            setDirectSales(safe);
+            return safe.length;
           }
           case 'pdvSessions': {
-            const data = await erpApi.pdv.listSessions();
-            setCashSessions(data);
-            return data.length;
+            const raw = await erpApi.pdv.listSessions();
+            const safe = Array.isArray(raw) ? raw.filter(Boolean) : [];
+            setCashSessions(safe);
+            return safe.length;
           }
           case 'pdvMovements': {
-            const data = await erpApi.pdv.listMovements();
-            setCashMovements(data);
-            return data.length;
+            const raw = await erpApi.pdv.listMovements();
+            const safe = Array.isArray(raw) ? raw.filter(Boolean) : [];
+            setCashMovements(safe);
+            return safe.length;
           }
           case 'pdvReceipts': {
-            const data = await erpApi.pdv.listReceipts();
-            setPaymentReceipts(data);
-            return data.length;
+            const raw = await erpApi.pdv.listReceipts();
+            const safe = Array.isArray(raw) ? raw.filter(Boolean) : [];
+            setPaymentReceipts(safe);
+            return safe.length;
           }
           case 'clients': {
-            const data = await erpApi.clients.list();
-            setClients(data);
-            return data.length;
+            const raw = await erpApi.clients.list();
+            const safe = Array.isArray(raw) ? raw.filter(Boolean) : [];
+            setClients(safe);
+            return safe.length;
           }
           case 'products': {
-            const data = await erpApi.stock.listProducts();
-            setProducts(data);
-            return data.length;
+            const raw = await erpApi.stock.listProducts();
+            const safe = Array.isArray(raw) ? raw.filter(Boolean) : [];
+            setProducts(safe);
+            return safe.length;
           }
           case 'stockMovements': {
-            const data = await erpApi.stock.listMovements();
-            setStockMovements(data);
-            return data.length;
+            const raw = await erpApi.stock.listMovements();
+            const safe = Array.isArray(raw) ? raw.filter(Boolean) : [];
+            setStockMovements(safe);
+            return safe.length;
           }
           case 'generalExpenses': {
-            const data = await erpApi.financial.listExpenses();
-            setGeneralExpenses(data);
-            return data.length;
+            const raw = await erpApi.financial.listExpenses();
+            const safe = Array.isArray(raw) ? raw.filter(Boolean) : [];
+            setGeneralExpenses(safe);
+            return safe.length;
           }
           case 'employees': {
-            const data = await erpApi.employees.list();
-            setEmployees(data);
-            return data.length;
+            const raw = await erpApi.employees.list();
+            const safe = Array.isArray(raw) ? raw.filter(Boolean) : [];
+            setEmployees(safe);
+            return safe.length;
           }
         }
       };
@@ -1139,18 +1179,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const fetchOptionalSecondaryResources = useCallback(async () => {
     if (!apiConfig.isConfigured) return;
     await Promise.allSettled([
-      erpApi.suppliers.list().then(data => setSuppliers(data)),
-      erpApi.fleet.listVehicles().then(data => setVehicles(data)),
-      erpApi.fleet.listMaintenances().then(data => setVehicleExpenses(data)),
-      erpApi.appointments.list().then(data => setAppointments(data)),
+      erpApi.suppliers.list().then(data => {
+        if (Array.isArray(data)) setSuppliers(data.filter(Boolean));
+      }),
+      erpApi.fleet.listVehicles().then(data => {
+        if (Array.isArray(data)) setVehicles(data.filter(Boolean));
+      }),
+      erpApi.fleet.listMaintenances().then(data => {
+        if (Array.isArray(data)) setVehicleExpenses(data.filter(Boolean));
+      }),
+      erpApi.appointments.list().then(data => {
+        if (Array.isArray(data)) setAppointments(data.filter(Boolean));
+      }),
       erpApi.users.list().then(data => {
         if (Array.isArray(data) && data.length > 0) {
-          setAuthUsers(data);
+          setAuthUsers(data.filter(Boolean));
         }
       }),
       erpApi.settings.getCompany().then(data => {
         if (data && typeof data === 'object' && Object.keys(data).length > 0) {
-          setCompanySettings(prev => ({ ...prev, ...data }));
+          setCompanySettings(prev => ({
+            ...prev,
+            ...data,
+            discountFields: normalizeClientDiscountFields(data.discountFields ?? prev.discountFields)
+          }));
         }
       }),
       erpApi.state.get<SupplierProductMapping[]>('supplier_product_mappings').then(data => {
@@ -1522,39 +1574,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       unsubscribeCloud = subscribeToCloudSync({
         onProductsSync: (cloudProducts) => {
-          setProducts(cloudProducts);
+          setProducts(Array.isArray(cloudProducts) ? cloudProducts.filter(Boolean) : []);
         },
         onClientsSync: (cloudClients) => {
-          setClients(cloudClients);
+          setClients(Array.isArray(cloudClients) ? cloudClients.filter(Boolean) : []);
         },
         onSuppliersSync: (cloudSuppliers) => {
-          setSuppliers(cloudSuppliers);
+          setSuppliers(Array.isArray(cloudSuppliers) ? cloudSuppliers.filter(Boolean) : []);
         },
         onOrdersSync: (cloudOrders) => {
-          setServiceOrders(cloudOrders);
+          setServiceOrders(
+            Array.isArray(cloudOrders) ? cloudOrders.filter(Boolean).map(sanitizeServiceOrderRecord) : []
+          );
         },
         onDirectSalesSync: (cloudSales) => {
-          setDirectSales(cloudSales);
+          setDirectSales(
+            Array.isArray(cloudSales) ? cloudSales.filter(Boolean).map(sanitizeDirectSaleRecord) : []
+          );
         },
         onAppointmentsSync: (cloudAppointments) => {
-          const samplesToPurge = cloudAppointments.filter(
+          const safeList = Array.isArray(cloudAppointments) ? cloudAppointments.filter(Boolean) : [];
+          const samplesToPurge = safeList.filter(
             a => a.isSample || String(a.id || '').startsWith('apt-sample-')
           );
           if (samplesToPurge.length > 0) {
             samplesToPurge.forEach(a => deleteAppointmentFromCloud(a.id));
           }
           setAppointments(
-            cloudAppointments.filter(a => !a.isSample && !String(a.id || '').startsWith('apt-sample-'))
+            safeList.filter(a => !a.isSample && !String(a.id || '').startsWith('apt-sample-'))
           );
         },
         onCashSessionsSync: (cloudSessions) => {
-          setCashSessions(cloudSessions);
+          setCashSessions(Array.isArray(cloudSessions) ? cloudSessions.filter(Boolean) : []);
         },
         onCashMovementsSync: (cloudMovements) => {
-          setCashMovements(cloudMovements);
+          setCashMovements(Array.isArray(cloudMovements) ? cloudMovements.filter(Boolean) : []);
         },
         onPaymentReceiptsSync: (cloudReceipts) => {
-          setPaymentReceipts(cloudReceipts);
+          setPaymentReceipts(Array.isArray(cloudReceipts) ? cloudReceipts.filter(Boolean) : []);
         }
       });
     };

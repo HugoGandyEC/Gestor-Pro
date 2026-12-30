@@ -101,7 +101,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>(() => {
     try {
       const saved = localStorage.getItem('gestaopro_sidebar_collapsed_cats');
-      return saved ? JSON.parse(saved) : {};
+      if (!saved) return {};
+      const parsed = JSON.parse(saved);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
     } catch {
       return {};
     }
