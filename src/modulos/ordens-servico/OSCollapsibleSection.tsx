@@ -26,7 +26,7 @@ export const OSCollapsibleSection: React.FC<OSCollapsibleSectionProps> = ({
 }) => {
   return (
     <div
-      className={`rounded-2xl border bg-slate-50/75 overflow-hidden transition-colors ${accentBorderClassName}`}
+      className={`rounded-2xl border bg-slate-50/75 transition-colors ${accentBorderClassName}`}
     >
       <button
         type="button"
@@ -34,8 +34,8 @@ export const OSCollapsibleSection: React.FC<OSCollapsibleSectionProps> = ({
         aria-expanded={isOpen}
         className={`w-full px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
           isOpen
-            ? 'bg-white border-b border-slate-200/80'
-            : 'bg-white/80 hover:bg-white'
+            ? 'rounded-t-2xl bg-white border-b border-slate-200/80'
+            : 'rounded-2xl bg-white/80 hover:bg-white'
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0">

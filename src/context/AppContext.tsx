@@ -371,6 +371,11 @@ interface AppContextType {
     authorizerRole?: UserRole;
     hasAnyPasswordConfigured: boolean;
   };
+  authorizeAdminPassword: (password: string) => {
+    authorized: boolean;
+    authorizerName?: string;
+    hasAnyPasswordConfigured: boolean;
+  };
 
   // PDV / Frente de Caixa & Recibos de Pagamento
   cashSessions: CashRegisterSession[];
@@ -4515,6 +4520,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { authorized: false, hasAnyPasswordConfigured };
   };
 
+  const authorizeAdminPassword = (password: string) => {
+    const cleanPass = (password || '').trim();
+    const masterPass = (companySettings.pdvDeletePassword || '').trim();
+    const adminUsers = authUsers.filter(
+      u => u.active !== false && u.role === 'admin' && Boolean(u.password?.trim())
+    );
+    const hasAnyPasswordConfigured = Boolean(masterPass) || adminUsers.length > 0;
+
+    if (!cleanPass) {
+      return { authorized: false, hasAnyPasswordConfigured };
+    }
+
+    if (masterPass && cleanPass === masterPass) {
+      return {
+        authorized: true,
+        authorizerName: 'Administrador (Senha Mestra)',
+        hasAnyPasswordConfigured: true
+      };
+    }
+
+    const matchedAdmin = adminUsers.find(u => u.password?.trim() === cleanPass);
+    if (matchedAdmin) {
+      return {
+        authorized: true,
+        authorizerName: `${matchedAdmin.name} (@${matchedAdmin.username})`,
+        hasAnyPasswordConfigured: true
+      };
+    }
+
+    return { authorized: false, hasAnyPasswordConfigured };
+  };
+
   const cancelDirectSale = (id: string, reason?: string) => {
     const sale = directSales.find(s => s.id === id);
     if (!sale || sale.status === 'cancelada') return;
@@ -6588,6 +6625,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cancelDirectSale,
         deleteDirectSale,
         authorizePdvSaleDelete,
+        authorizeAdminPassword,
         cashSessions,
         cashMovements,
         activeCashSession,
