@@ -1,4 +1,12 @@
-import { Employee, GeneralExpense, InitialSetupCostItem, PaymentSplit, ServiceOrder } from '../types';
+import {
+  CashRegisterMovement,
+  Employee,
+  GeneralExpense,
+  InitialSetupCostItem,
+  PaymentReceipt,
+  PaymentSplit,
+  ServiceOrder
+} from '../types';
 
 const MONTH_NAMES_PT = [
   'Janeiro',
@@ -131,6 +139,7 @@ export function isActiveEmployee(emp: Employee): boolean {
  * Verifica se a O.S. conta como receita realizada no DRE
  */
 export function isServiceOrderFinishedForDRE(order: ServiceOrder): boolean {
+  if (order.convertedToSaleId) return false;
   return (
     order.status === 'concluida_aguardando_retirada' ||
     order.status === 'entregue_finalizada'
@@ -138,9 +147,10 @@ export function isServiceOrderFinishedForDRE(order: ServiceOrder): boolean {
 }
 
 /**
- * Verifica se a O.S. conta como conta a receber real (exclui canceladas e orçamentos não aprovados)
+ * Verifica se a O.S. conta como conta a receber real (exclui canceladas, orçamentos não aprovados e orçamentos convertidos em venda)
  */
 export function isServiceOrderReceivable(order: ServiceOrder): boolean {
+  if (order.convertedToSaleId) return false;
   return (
     order.status !== 'cancelada' &&
     order.status !== 'orcamento_aberto' &&
@@ -248,3 +258,156 @@ export function computeUnsyncedDebtInstallments(setupCosts: InitialSetupCostItem
 export function isAutoPayrollExpense(expense: GeneralExpense): boolean {
   return String(expense?.id || '').startsWith('auto-emp-');
 }
+
+const DUPLICATE_SETTLEMENT_WINDOW_MS = 15_000;
+
+function safeTimestampMs(iso?: string): number {
+  if (!iso) return 0;
+  const t = new Date(iso).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
+/**
+ * Remove recibos duplicados preservando pagamentos parciais/parcelados distintos e recibos cancelados de auditoria.
+ */
+export function deduplicateReceipts(list: PaymentReceipt[]): PaymentReceipt[] {
+  if (!Array.isArray(list) || list.length <= 1) {
+    return Array.isArray(list) ? list.filter(Boolean) : [];
+  }
+
+  // Processa do mais antigo para o mais novo para sempre manter o primeiro recibo legítimo
+  const sortedAsc = list
+    .filter((r): r is PaymentReceipt => Boolean(r && r.id))
+    .slice()
+    .sort((a, b) => safeTimestampMs(a.createdAt) - safeTimestampMs(b.createdAt));
+
+  const seenIds = new Set<string>();
+  const seenMovementIds = new Set<string>();
+  const seenIdempotencyKeys = new Set<string>();
+  const keptActive: PaymentReceipt[] = [];
+  const keptAll: PaymentReceipt[] = [];
+
+  for (const r of sortedAsc) {
+    if (seenIds.has(r.id)) continue;
+
+    if (r.cancelled) {
+      seenIds.add(r.id);
+      keptAll.push(r);
+      continue;
+    }
+
+    if (r.cashMovementId && seenMovementIds.has(r.cashMovementId)) {
+      continue;
+    }
+    if (r.idempotencyKey && seenIdempotencyKeys.has(r.idempotencyKey)) {
+      continue;
+    }
+
+    const rTime = safeTimestampMs(r.createdAt);
+    const rAmount = Number(Number(r.amountPaidNow || 0).toFixed(2));
+    const rOrderTotal = Number(Number(r.orderTotal || 0).toFixed(2));
+
+    const duplicateOfExisting = keptActive.some(existing => {
+      if (existing.sourceType !== r.sourceType || existing.sourceId !== r.sourceId) {
+        return false;
+      }
+      // Mesmo split/parcela já quitada
+      if (r.settledSplitId && existing.settledSplitId && r.settledSplitId === existing.settledSplitId) {
+        return true;
+      }
+      const existingAmount = Number(Number(existing.amountPaidNow || 0).toFixed(2));
+      const sameAmount = Math.abs(existingAmount - rAmount) <= 0.01;
+      const existingTime = safeTimestampMs(existing.createdAt);
+
+      // Mesmo valor dentro da janela curta de clique duplo / reenvio
+      if (sameAmount && Math.abs(rTime - existingTime) <= DUPLICATE_SETTLEMENT_WINDOW_MS) {
+        return true;
+      }
+      // Ambos representam quitação integral ("vista" ou "quitacao") com o total já coberto pelo recibo anterior
+      if (
+        rOrderTotal > 0.009 &&
+        existing.isFullyPaid &&
+        r.isFullyPaid &&
+        sameAmount &&
+        existingAmount >= rOrderTotal - 0.01
+      ) {
+        return true;
+      }
+      return false;
+    });
+
+    if (duplicateOfExisting) continue;
+
+    seenIds.add(r.id);
+    if (r.cashMovementId) seenMovementIds.add(r.cashMovementId);
+    if (r.idempotencyKey) seenIdempotencyKeys.add(r.idempotencyKey);
+    keptActive.push(r);
+    keptAll.push(r);
+  }
+
+  return keptAll.sort((a, b) => safeTimestampMs(b.createdAt) - safeTimestampMs(a.createdAt));
+}
+
+/**
+ * Remove movimentações de caixa duplicadas (recebimentos de OS/Venda repetidos) preservando lançamentos distintos.
+ */
+export function deduplicateCashMovements(list: CashRegisterMovement[]): CashRegisterMovement[] {
+  if (!Array.isArray(list) || list.length <= 1) {
+    return Array.isArray(list) ? list.filter(Boolean) : [];
+  }
+
+  const sortedAsc = list
+    .filter((m): m is CashRegisterMovement => Boolean(m && m.id))
+    .slice()
+    .sort((a, b) => safeTimestampMs(a.createdAt) - safeTimestampMs(b.createdAt));
+
+  const seenIds = new Set<string>();
+  const seenIdempotencyKeys = new Set<string>();
+  const keptActiveReceiptsMoves: CashRegisterMovement[] = [];
+  const keptAll: CashRegisterMovement[] = [];
+
+  for (const m of sortedAsc) {
+    if (seenIds.has(m.id)) continue;
+
+    const isReceiptMove = m.type === 'recebimento_venda' || m.type === 'recebimento_os';
+    if (!isReceiptMove || m.cancelled) {
+      seenIds.add(m.id);
+      keptAll.push(m);
+      continue;
+    }
+
+    if (m.idempotencyKey && seenIdempotencyKeys.has(m.idempotencyKey)) {
+      continue;
+    }
+
+    const mTime = safeTimestampMs(m.createdAt);
+    const mAmount = Number(Number(m.grossAmount || 0).toFixed(2));
+
+    const isDup = keptActiveReceiptsMoves.some(existing => {
+      if (
+        existing.type !== m.type ||
+        existing.sourceType !== m.sourceType ||
+        existing.sourceId !== m.sourceId
+      ) {
+        return false;
+      }
+      if (m.settledSplitId && existing.settledSplitId && m.settledSplitId === existing.settledSplitId) {
+        return true;
+      }
+      const existingAmount = Number(Number(existing.grossAmount || 0).toFixed(2));
+      const sameAmount = Math.abs(existingAmount - mAmount) <= 0.01;
+      const existingTime = safeTimestampMs(existing.createdAt);
+      return sameAmount && Math.abs(mTime - existingTime) <= DUPLICATE_SETTLEMENT_WINDOW_MS;
+    });
+
+    if (isDup) continue;
+
+    seenIds.add(m.id);
+    if (m.idempotencyKey) seenIdempotencyKeys.add(m.idempotencyKey);
+    keptActiveReceiptsMoves.push(m);
+    keptAll.push(m);
+  }
+
+  return keptAll.sort((a, b) => safeTimestampMs(b.createdAt) - safeTimestampMs(a.createdAt));
+}
+

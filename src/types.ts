@@ -735,6 +735,8 @@ export interface ServiceOrder {
   // Listas de materiais para compra externa pelo cliente e vendas avulsas vinculadas
   clientMaterialLists?: ServiceOrderClientMaterialList[];
   linkedMaterialSales?: LinkedServiceOrderSaleRef[];
+  convertedToSaleId?: string;
+  convertedToSaleCode?: string;
 
   notes?: string;
 }
@@ -828,6 +830,8 @@ export interface CashRegisterMovement {
   terminalName?: string;
   operatorName: string;
   createdAt: string;
+  idempotencyKey?: string;
+  settledSplitId?: string;
   cancelled?: boolean;
   cancelledAt?: string;
   cancelledBy?: string;
@@ -1130,6 +1134,8 @@ export interface PaymentReceipt {
   nsu?: string;
   notes?: string;
   createdAt: string;
+  idempotencyKey?: string;
+  settledSplitId?: string;
   cancelled?: boolean;
   cancelledAt?: string;
   cancelledBy?: string;

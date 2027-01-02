@@ -126,7 +126,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const lowStockCount = products.filter(p => p.currentStock <= p.minStock).length;
   const openTicketsCount = customerTickets.filter(t => t.status === 'aberto' || t.status === 'em_analise').length;
   const pendingPdvCount =
-    serviceOrders.filter(o => o.paymentStatus !== 'pago' && o.status !== 'cancelada').length +
+    serviceOrders.filter(o => o.paymentStatus !== 'pago' && o.status !== 'cancelada' && !o.convertedToSaleId).length +
     directSales.filter(s => s.paymentStatus !== 'pago' && s.status !== 'cancelada').length;
   const totalRegistrationsCount = clients.length + suppliers.length + products.length + employees.length + vehicles.length + serviceCatalog.length + checklistTemplates.length;
 

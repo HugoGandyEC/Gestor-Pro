@@ -145,7 +145,9 @@ import {
   computeServiceOrderFinancials,
   computeAbsorbedCardFees,
   computeUnsyncedDebtInstallments,
-  isAutoPayrollExpense
+  isAutoPayrollExpense,
+  deduplicateReceipts,
+  deduplicateCashMovements
 } from '../utils/financialHelpers';
 import {
   apiConfig,
@@ -891,6 +893,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [supplierProductMappings, setSupplierProductMappings] = useState<SupplierProductMapping[]>([]);
   const [stockImportRecords, setStockImportRecords] = useState<StockImportRecord[]>([]);
 
+  // Refs síncronas anti-duplicidade para cobranças, baixas e emissão de recibos (evita race condition em cliques duplos)
+  const serviceOrdersRef = React.useRef<ServiceOrder[]>(serviceOrders);
+  serviceOrdersRef.current = serviceOrders;
+  const directSalesRef = React.useRef<DirectSale[]>(directSales);
+  directSalesRef.current = directSales;
+  const cashMovementsRef = React.useRef<CashRegisterMovement[]>(cashMovements);
+  cashMovementsRef.current = cashMovements;
+  const paymentReceiptsRef = React.useRef<PaymentReceipt[]>(paymentReceipts);
+  paymentReceiptsRef.current = paymentReceipts;
+  const recentBillingLocksRef = React.useRef<Map<string, number>>(new Map());
+  const nextReceiptSeqRef = React.useRef<number>(0);
+
   const [whatsappDeskState, setWhatsappDeskState] = useState<WhatsAppDeskState>(() => {
     try {
       const saved = localStorage.getItem(KEYS.WHATSAPP_DESK_STATE);
@@ -1083,13 +1097,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           case 'pdvMovements': {
             const raw = await erpApi.pdv.listMovements();
-            const safe = Array.isArray(raw) ? raw.filter(Boolean) : [];
+            const safe = deduplicateCashMovements(Array.isArray(raw) ? raw.filter(Boolean) : []);
+            cashMovementsRef.current = safe;
             setCashMovements(safe);
             return safe.length;
           }
           case 'pdvReceipts': {
             const raw = await erpApi.pdv.listReceipts();
-            const safe = Array.isArray(raw) ? raw.filter(Boolean) : [];
+            const safe = deduplicateReceipts(Array.isArray(raw) ? raw.filter(Boolean) : []);
+            paymentReceiptsRef.current = safe;
             setPaymentReceipts(safe);
             return safe.length;
           }
@@ -1392,10 +1408,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setCashSessions(prev => upsertById(prev, payloadObj as CashRegisterSession));
             return;
           case 'pdvMovements':
-            setCashMovements(prev => upsertById(prev, payloadObj as CashRegisterMovement));
+            setCashMovements(prev => deduplicateCashMovements(upsertById(prev, payloadObj as CashRegisterMovement)));
             return;
           case 'pdvReceipts':
-            setPaymentReceipts(prev => upsertById(prev, payloadObj as PaymentReceipt));
+            setPaymentReceipts(prev => deduplicateReceipts(upsertById(prev, payloadObj as PaymentReceipt)));
             return;
           case 'clients':
             setClients(prev => upsertById(prev, payloadObj as Client));
@@ -1608,10 +1624,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setCashSessions(Array.isArray(cloudSessions) ? cloudSessions.filter(Boolean) : []);
         },
         onCashMovementsSync: (cloudMovements) => {
-          setCashMovements(Array.isArray(cloudMovements) ? cloudMovements.filter(Boolean) : []);
+          const safe = deduplicateCashMovements(Array.isArray(cloudMovements) ? cloudMovements.filter(Boolean) : []);
+          cashMovementsRef.current = safe;
+          setCashMovements(safe);
         },
         onPaymentReceiptsSync: (cloudReceipts) => {
-          setPaymentReceipts(Array.isArray(cloudReceipts) ? cloudReceipts.filter(Boolean) : []);
+          const safe = deduplicateReceipts(Array.isArray(cloudReceipts) ? cloudReceipts.filter(Boolean) : []);
+          paymentReceiptsRef.current = safe;
+          setPaymentReceipts(safe);
         }
       });
     };
@@ -4102,66 +4122,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     let matchedClient = payload.clientName || 'Cliente PagBank';
 
-    // Se informou código de OS, efetua a baixa automática na Ordem de Serviço
+    // Se informou código de OS, efetua a baixa automática na Ordem de Serviço (sem duplicar se já estiver paga)
     if (payload.orderCode) {
-      const os = serviceOrders.find(o => o.code.toLowerCase() === payload.orderCode?.toLowerCase());
+      const os = serviceOrdersRef.current.find(o => o.code.toLowerCase() === payload.orderCode?.toLowerCase());
       if (os) {
         matchedClient = os.clientName;
-        setServiceOrders(prev => prev.map(item => {
-          if (item.id === os.id) {
-            return {
-              ...item,
-              paymentStatus: 'pago',
-              paymentMethod: payload.method,
-              status: (item.status === 'orcamento_aberto' || item.status === 'aguardando_aprovacao' || item.status === 'aprovada_em_andamento') 
-                ? 'concluida_aguardando_retirada' 
-                : item.status,
-              payments: [
-                {
-                  id: `pay-pb-${Date.now()}`,
-                  method: payload.method,
-                  cardBrand: (payload.brand?.toLowerCase() as any) || 'mastercard',
-                  installments,
-                  ratePercentage: feePct,
-                  rateAmount: feeAmount,
-                  amount: payload.amount,
-                  netAmount: netAmount
-                }
-              ]
-            };
-          }
-          return item;
-        }));
+        if (os.paymentStatus !== 'pago' && os.status !== 'cancelada') {
+          setServiceOrders(prev => prev.map(item => {
+            if (item.id === os.id) {
+              return {
+                ...item,
+                paymentStatus: 'pago',
+                paymentMethod: payload.method,
+                status: (item.status === 'orcamento_aberto' || item.status === 'aguardando_aprovacao' || item.status === 'aprovada_em_andamento') 
+                  ? 'concluida_aguardando_retirada' 
+                  : item.status,
+                payments: [
+                  {
+                    id: `pay-pb-${Date.now()}`,
+                    method: payload.method,
+                    cardBrand: (payload.brand?.toLowerCase() as any) || 'mastercard',
+                    installments,
+                    ratePercentage: feePct,
+                    rateAmount: feeAmount,
+                    amount: payload.amount,
+                    netAmount: netAmount,
+                    status: 'pago' as const,
+                    paidAt: new Date().toISOString().split('T')[0]
+                  }
+                ]
+              };
+            }
+            return item;
+          }));
+        }
       }
     }
 
-    // Se informou código de Venda Direta, efetua a baixa automática
+    // Se informou código de Venda Direta, efetua a baixa automática (sem duplicar se já estiver paga)
     if (payload.saleCode) {
-      const sale = directSales.find(s => s.code.toLowerCase() === payload.saleCode?.toLowerCase());
+      const sale = directSalesRef.current.find(s => s.code.toLowerCase() === payload.saleCode?.toLowerCase());
       if (sale) {
         matchedClient = sale.clientName;
-        setDirectSales(prev => prev.map(s => {
-          if (s.id === sale.id) {
-            return {
-              ...s,
-              paymentStatus: 'pago',
-              paymentMethod: payload.method,
-              payments: [
-                {
-                  id: `pay-pb-${Date.now()}`,
-                  method: payload.method,
-                  cardBrand: (payload.brand?.toLowerCase() as any) || 'mastercard',
-                  installments,
-                  ratePercentage: feePct,
-                  rateAmount: feeAmount,
-                  amount: payload.amount,
-                  netAmount: netAmount
-                }
-              ]
-            };
-          }
-          return s;
-        }));
+        if (sale.paymentStatus !== 'pago' && sale.status !== 'cancelada') {
+          setDirectSales(prev => prev.map(s => {
+            if (s.id === sale.id) {
+              return {
+                ...s,
+                paymentStatus: 'pago',
+                paymentMethod: payload.method,
+                payments: [
+                  {
+                    id: `pay-pb-${Date.now()}`,
+                    method: payload.method,
+                    cardBrand: (payload.brand?.toLowerCase() as any) || 'mastercard',
+                    installments,
+                    ratePercentage: feePct,
+                    rateAmount: feeAmount,
+                    amount: payload.amount,
+                    netAmount: netAmount,
+                    status: 'pago' as const,
+                    paidAt: new Date().toISOString().split('T')[0]
+                  }
+                ]
+              };
+            }
+            return s;
+          }));
+        }
       }
     }
 
@@ -4292,6 +4320,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: `os-${Date.now()}`,
       code
     };
+    serviceOrdersRef.current = [newOrder, ...serviceOrdersRef.current];
     setServiceOrders(prev => [newOrder, ...prev]);
     if (apiConfig.isConfigured) {
       runApiMutation(
@@ -4343,9 +4372,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return newOrder;
   };
 
+  const cancelActiveChargesForSource = (
+    sourceType: 'os' | 'venda',
+    sourceId: string,
+    reason: string
+  ) => {
+    const nowIso = new Date().toISOString();
+    const operatorName = currentUser?.name || 'Operador';
+    const updatedMovesToSync: CashRegisterMovement[] = [];
+    const updatedReceiptsToSync: PaymentReceipt[] = [];
+
+    const nextMovements = cashMovementsRef.current.map(m => {
+      if (m.sourceType === sourceType && m.sourceId === sourceId && !m.cancelled) {
+        const updatedMove: CashRegisterMovement = {
+          ...m,
+          cancelled: true,
+          cancelledAt: nowIso,
+          cancelledBy: operatorName,
+          cancelReason: reason
+        };
+        updatedMovesToSync.push(updatedMove);
+        if (!apiConfig.isConfigured) {
+          syncCashMovementToCloud(updatedMove);
+        }
+        return updatedMove;
+      }
+      return m;
+    });
+    cashMovementsRef.current = nextMovements;
+    setCashMovements(nextMovements);
+
+    const nextReceipts = paymentReceiptsRef.current.map(r => {
+      if (r.sourceType === sourceType && r.sourceId === sourceId && !r.cancelled) {
+        const updatedReceipt: PaymentReceipt = {
+          ...r,
+          cancelled: true,
+          cancelledAt: nowIso,
+          cancelledBy: operatorName,
+          cancelReason: reason
+        };
+        updatedReceiptsToSync.push(updatedReceipt);
+        if (!apiConfig.isConfigured) {
+          syncPaymentReceiptToCloud(updatedReceipt);
+        }
+        return updatedReceipt;
+      }
+      return r;
+    });
+    paymentReceiptsRef.current = nextReceipts;
+    setPaymentReceipts(nextReceipts);
+
+    if (apiConfig.isConfigured) {
+      updatedMovesToSync.forEach(m => {
+        runApiMutation(() => erpApi.pdv.updateMovement(m.id, m));
+      });
+      updatedReceiptsToSync.forEach(r => {
+        runApiMutation(() => erpApi.pdv.updateReceipt(r.id, r));
+      });
+    }
+  };
+
   const updateServiceOrder = (id: string, updates: Partial<ServiceOrder>) => {
     // Validação de Permissão RBAC (Anti-IDOR)
-    const targetOrder = serviceOrders.find(o => o.id === id);
+    const targetOrder = serviceOrdersRef.current.find(o => o.id === id);
     if (targetOrder) {
       if (!canModifyServiceOrder(currentUser, targetOrder)) {
         console.error(`[SEGURANÇA ERP - BLOQUEIO IDOR] Usuário ${currentUser?.name} (${currentUser?.role}) tentou alterar OS ${targetOrder.code} sem permissão.`);
@@ -4354,7 +4443,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    setServiceOrders(prev => prev.map(o => {
+    const nextOrders = serviceOrdersRef.current.map(o => {
       if (o.id === id) {
         const updated = { ...o, ...updates };
         if (!apiConfig.isConfigured) {
@@ -4363,7 +4452,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return updated;
       }
       return o;
-    }));
+    });
+    serviceOrdersRef.current = nextOrders;
+    setServiceOrders(nextOrders);
+
+    // Ao cancelar uma OS, estorna/cancela automaticamente cobranças e recibos ativos vinculados
+    if (updates.status === 'cancelada' && targetOrder?.status !== 'cancelada') {
+      cancelActiveChargesForSource('os', id, `Cancelamento da OS ${targetOrder?.code || id}`);
+    }
+
     if (apiConfig.isConfigured) {
       runApiMutation(
         () => erpApi.serviceOrders.update(id, updates),
@@ -4385,25 +4482,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       addAuditLog('Bloqueio de Segurança', `Tentativa de exclusão de OS pelo perfil ${currentUser?.role} bloqueada.`);
       return;
     }
-    const snapshot = serviceOrders;
-    setServiceOrders(prev => prev.filter(o => o.id !== id));
+    const snapshot = serviceOrdersRef.current;
+    const movementsSnapshot = cashMovementsRef.current;
+    const receiptsSnapshot = paymentReceiptsRef.current;
+    const linkedMovements = movementsSnapshot.filter(m => m.sourceType === 'os' && m.sourceId === id);
+    const linkedReceipts = receiptsSnapshot.filter(r => r.sourceType === 'os' && r.sourceId === id);
+
+    const remainingOrders = snapshot.filter(o => o.id !== id);
+    serviceOrdersRef.current = remainingOrders;
+    setServiceOrders(remainingOrders);
+
     if (apiConfig.isConfigured) {
       runApiMutation(
         () => erpApi.serviceOrders.remove(id),
-        () => setServiceOrders(snapshot)
+        () => {
+          serviceOrdersRef.current = snapshot;
+          cashMovementsRef.current = movementsSnapshot;
+          paymentReceiptsRef.current = receiptsSnapshot;
+          setServiceOrders(snapshot);
+          setCashMovements(movementsSnapshot);
+          setPaymentReceipts(receiptsSnapshot);
+        }
       );
     } else {
       deleteOrderFromCloud(id);
     }
-    addAuditLog('Exclusão de OS', `OS ID ${id} removida.`);
+
+    if (linkedMovements.length > 0) {
+      const nextMovs = cashMovementsRef.current.filter(m => !(m.sourceType === 'os' && m.sourceId === id));
+      cashMovementsRef.current = nextMovs;
+      setCashMovements(nextMovs);
+      linkedMovements.forEach(m => {
+        if (apiConfig.isConfigured) {
+          runApiMutation(() => erpApi.pdv.removeMovement(m.id));
+        } else {
+          deleteCashMovementFromCloud(m.id);
+        }
+      });
+    }
+
+    if (linkedReceipts.length > 0) {
+      const nextRecs = paymentReceiptsRef.current.filter(r => !(r.sourceType === 'os' && r.sourceId === id));
+      paymentReceiptsRef.current = nextRecs;
+      setPaymentReceipts(nextRecs);
+      linkedReceipts.forEach(r => {
+        if (apiConfig.isConfigured) {
+          runApiMutation(() => erpApi.pdv.removeReceipt(r.id));
+        } else {
+          deletePaymentReceiptFromCloud(r.id);
+        }
+      });
+    }
+
+    addAuditLog('Exclusão de OS', `OS ID ${id} e seus registros financeiros vinculados removidos.`);
   };
 
   // Convert budget to approved order or direct sale
   const convertBudgetToOrderOrSale = (orderId: string, targetType: 'os_aprovada' | 'venda_direta') => {
-    const target = serviceOrders.find(o => o.id === orderId);
+    const target = serviceOrdersRef.current.find(o => o.id === orderId);
     if (!target) return;
 
+    // Bloqueia re-conversão para nunca duplicar cobrança/venda
+    if (target.convertedToSaleId || target.status === 'cancelada') return;
+
     if (targetType === 'os_aprovada') {
+      if (target.type !== 'orcamento' && target.status !== 'orcamento_aberto' && target.status !== 'aguardando_aprovacao') {
+        return;
+      }
       const newOsCode = getNextServiceOrderCode();
       setSequenceSettings(prev => {
         const updated = {
@@ -4421,6 +4566,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       addAuditLog('Conversão de Orçamento', `Orçamento ${target.code} convertido em Ordem de Serviço Aprovada #${newOsCode}.`);
     } else {
+      // Bloqueio síncrono contra duplo clique na conversão para venda
+      const convLockKey = `convert-budget-sale:${orderId}`;
+      const nowMs = Date.now();
+      const prevLock = recentBillingLocksRef.current.get(convLockKey);
+      if (prevLock && nowMs - prevLock < 6000) return;
+      recentBillingLocksRef.current.set(convLockKey, nowMs);
+
       // Convert to Direct Sale
       const saleCode = getNextSaleCode();
       setSequenceSettings(prev => {
@@ -4454,11 +4606,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         discountType: target.discountType,
         discountValue: target.discountValue,
         calculatedDiscount: target.calculatedDiscount,
-        total: partsTotal - target.calculatedDiscount,
+        total: Math.max(0, Number((partsTotal - target.calculatedDiscount).toFixed(2))),
         paymentMethod: target.paymentMethod,
         payments: target.payments,
-        paymentStatus: target.paymentStatus || 'pendente'
+        paymentStatus: target.paymentStatus || 'pendente',
+        linkedServiceOrderId: target.id,
+        linkedServiceOrderCode: target.code
       };
+      directSalesRef.current = [newSale, ...directSalesRef.current];
       setDirectSales(prev => [newSale, ...prev]);
       if (apiConfig.isConfigured) {
         runApiMutation(
@@ -4469,8 +4624,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else {
         syncDirectSaleToCloud(newSale);
       }
-      updateServiceOrder(orderId, { status: 'entregue_finalizada' });
-      addAuditLog('Conversão para Venda', `Orçamento ${target.code} convertido na Venda Direta ${saleCode}.`);
+      // Marca o orçamento original como convertido/cancelado para não duplicar cobrança no PDV/Financeiro/DRE
+      updateServiceOrder(orderId, {
+        status: 'cancelada',
+        convertedToSaleId: newSale.id,
+        convertedToSaleCode: saleCode
+      });
+      addAuditLog('Conversão para Venda', `Orçamento ${target.code} convertido na Venda Direta ${saleCode} (sem duplicidade de cobrança).`);
     }
   };
 
@@ -4490,6 +4650,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: `sale-${Date.now()}`,
       code
     };
+    directSalesRef.current = [newSale, ...directSalesRef.current];
     setDirectSales(prev => [newSale, ...prev]);
     if (apiConfig.isConfigured) {
       runApiMutation(
@@ -4990,28 +5151,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const getPaidAmountForSource = (sourceType: 'os' | 'venda', sourceId: string): number => {
-    const receiptsTotal = paymentReceipts
-      .filter(r => r.sourceType === sourceType && r.sourceId === sourceId && !r.cancelled)
-      .reduce((acc, r) => acc + Number(r.amountPaidNow || 0), 0);
+    const activeReceipts = deduplicateReceipts(paymentReceiptsRef.current).filter(
+      r => r.sourceType === sourceType && r.sourceId === sourceId && !r.cancelled
+    );
+    const receiptsTotal = activeReceipts.reduce((acc, r) => acc + Number(r.amountPaidNow || 0), 0);
     if (receiptsTotal > 0) return Number(receiptsTotal.toFixed(2));
 
     if (sourceType === 'venda') {
-      const s = directSales.find(item => item.id === sourceId);
+      const s = directSalesRef.current.find(item => item.id === sourceId);
       if (!s || s.status === 'cancelada') return 0;
       if (s.paymentStatus === 'pago') return Number(s.total || 0);
-      return (s.payments || [])
-        .filter(p => p.status === 'pago')
-        .reduce((acc, p) => acc + Number(p.amount || 0), 0);
+      return Number(
+        (s.payments || [])
+          .filter(p => p.status === 'pago')
+          .reduce((acc, p) => acc + Number(p.amount || 0), 0)
+          .toFixed(2)
+      );
     } else {
-      const o = serviceOrders.find(item => item.id === sourceId);
-      if (!o) return 0;
+      const o = serviceOrdersRef.current.find(item => item.id === sourceId);
+      if (!o || o.status === 'cancelada' || o.convertedToSaleId) return 0;
       const srvTotal = (o.services || []).reduce((a, x) => a + Number(x.price || 0), 0);
       const prtTotal = (o.parts || []).reduce((a, p) => a + Number(p.price || 0) * Number(p.quantity || 1), 0);
       const orderTotal = Math.max(0, srvTotal + prtTotal + Number(o.visitFee || 0) - Number(o.calculatedDiscount || 0));
-      if (o.paymentStatus === 'pago') return orderTotal;
-      return (o.payments || [])
-        .filter(p => p.status === 'pago')
-        .reduce((acc, p) => acc + Number(p.amount || 0), 0);
+      if (o.paymentStatus === 'pago') return Number(orderTotal.toFixed(2));
+      return Number(
+        (o.payments || [])
+          .filter(p => p.status === 'pago')
+          .reduce((acc, p) => acc + Number(p.amount || 0), 0)
+          .toFixed(2)
+      );
     }
   };
 
@@ -5019,14 +5187,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const year = new Date().getFullYear();
     const prefix = `REC-${year}-`;
     let maxSeq = 0;
-    paymentReceipts.forEach(r => {
+    paymentReceiptsRef.current.forEach(r => {
       const numStr = String(r.receiptNumber || '');
       if (numStr.startsWith(prefix)) {
         const num = parseInt(numStr.replace(prefix, ''), 10);
         if (!Number.isNaN(num) && num > maxSeq) maxSeq = num;
       }
     });
-    const nextNum = Math.max(maxSeq + 1, paymentReceipts.length + 1);
+    const nextNum = Math.max(maxSeq + 1, paymentReceiptsRef.current.length + 1, nextReceiptSeqRef.current + 1);
+    nextReceiptSeqRef.current = nextNum;
     return `${prefix}${String(nextNum).padStart(4, '0')}`;
   };
 
@@ -5081,6 +5250,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
+  const acquireBillingLock = (lockKey: string, windowMs = 6000): boolean => {
+    const now = Date.now();
+    // Limpa travas antigas
+    recentBillingLocksRef.current.forEach((ts, key) => {
+      if (now - ts > 60_000) recentBillingLocksRef.current.delete(key);
+    });
+    const lastTs = recentBillingLocksRef.current.get(lockKey);
+    if (lastTs && now - lastTs < windowMs) {
+      return false;
+    }
+    recentBillingLocksRef.current.set(lockKey, now);
+    return true;
+  };
+
   const settleSaleInPdv = (
     saleId: string,
     params: {
@@ -5098,33 +5281,81 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       suppressAutoModal?: boolean;
     }
   ): CashRegisterMovement | null => {
-    const sale = params.saleOverride || directSales.find(s => s.id === saleId);
-    if (!sale) return null;
+    // Prioriza sempre o estado mais recente para evitar re-cobrança por saleOverride desatualizado
+    const liveSale = directSalesRef.current.find(s => s.id === saleId);
+    const sale = liveSale || params.saleOverride;
+    if (!sale || sale.status === 'cancelada') return null;
+
+    const existingActiveReceipts = deduplicateReceipts(paymentReceiptsRef.current)
+      .filter(r => r.sourceType === 'venda' && r.sourceId === sale.id && !r.cancelled)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const existingActiveMovements = deduplicateCashMovements(cashMovementsRef.current)
+      .filter(m => m.sourceType === 'venda' && m.sourceId === sale.id && !m.cancelled)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const orderTotal = Math.max(0, Number(sale.total || 0));
+    const previouslyPaid = getPaidAmountForSource('venda', sale.id);
+    const remainingBefore = Math.max(0, Number((orderTotal - previouslyPaid).toFixed(2)));
+
+    // Bloqueia duplicidade se a venda já estiver quitada ou sem saldo pendente
+    if (sale.paymentStatus === 'pago' || (orderTotal > 0.009 && remainingBefore <= 0.01)) {
+      if (sale.paymentStatus !== 'pago') {
+        updateDirectSale(sale.id, { paymentStatus: 'pago' });
+      }
+      if (!params.suppressAutoModal && existingActiveReceipts.length > 0) {
+        setActiveReceiptModal(existingActiveReceipts[0]);
+      }
+      return existingActiveMovements[0] || null;
+    }
+
+    // Bloqueia baixa duplicada da mesma parcela (splitId)
+    if (params.splitId) {
+      const splitAlreadyPaid = (sale.payments || []).some(p => p.id === params.splitId && p.status === 'pago');
+      const receiptForSplit = existingActiveReceipts.find(r => r.settledSplitId === params.splitId);
+      if (splitAlreadyPaid || receiptForSplit) {
+        if (!params.suppressAutoModal && (receiptForSplit || existingActiveReceipts[0])) {
+          setActiveReceiptModal(receiptForSplit || existingActiveReceipts[0]);
+        }
+        return existingActiveMovements[0] || null;
+      }
+    }
+
+    const splitsSum = (params.payments || []).reduce((acc, p) => acc + Number(p.amount || 0), 0);
+    const requestedAmount = Number(
+      (params.paidAmount !== undefined
+        ? params.paidAmount
+        : splitsSum > 0
+        ? splitsSum
+        : remainingBefore
+      ).toFixed(2)
+    );
+    const grossAmount =
+      orderTotal > 0.009
+        ? Number(Math.min(requestedAmount, remainingBefore).toFixed(2))
+        : requestedAmount;
+
+    if (grossAmount <= 0.009) {
+      return existingActiveMovements[0] || null;
+    }
+
+    // Trava síncrona contra cliques duplos ou chamadas simultâneas para a mesma cobrança
+    const lockKey = `venda:${sale.id}:${params.splitId || 'saldo'}:${grossAmount.toFixed(2)}`;
+    if (!acquireBillingLock(lockKey, 6000)) {
+      if (!params.suppressAutoModal && existingActiveReceipts.length > 0) {
+        setActiveReceiptModal(existingActiveReceipts[0]);
+      }
+      return existingActiveMovements[0] || null;
+    }
 
     let session = activeCashSession;
     if (!session) {
       session = openCashSession(params.terminalName || 'Caixa 01 - Balcão Principal', 0, 'Abertura automática ao receber venda');
     }
 
-    const orderTotal = Math.max(0, Number(sale.total || 0));
-    const previouslyPaid = getPaidAmountForSource('venda', sale.id);
-    const remainingBefore = Math.max(0, Number((orderTotal - previouslyPaid).toFixed(2)));
-
-    const splitsSum = params.payments.reduce((acc, p) => acc + Number(p.amount || 0), 0);
-    const grossAmount = Number(
-      (params.paidAmount !== undefined
-        ? params.paidAmount
-        : splitsSum > 0
-        ? splitsSum
-        : remainingBefore > 0
-        ? remainingBefore
-        : orderTotal
-      ).toFixed(2)
-    );
-
-    const feeAmount = Number(params.payments.reduce((acc, p) => acc + Number(p.rateAmount || 0), 0).toFixed(2));
+    const feeAmount = Number((params.payments || []).reduce((acc, p) => acc + Number(p.rateAmount || 0), 0).toFixed(2));
     const netAmount = Number(
-      (params.payments.reduce((acc, p) => acc + Number(p.netAmount ?? p.amount ?? 0), 0) || grossAmount - feeAmount).toFixed(2)
+      ((params.payments || []).reduce((acc, p) => acc + Number(p.netAmount ?? p.amount ?? 0), 0) || grossAmount - feeAmount).toFixed(2)
     );
 
     const totalPaidAccumulated = Number(Math.min(orderTotal, previouslyPaid + grossAmount).toFixed(2));
@@ -5148,9 +5379,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const generatedNsu = params.nsu || `PDV-${Math.floor(100000 + Math.random() * 900000)}`;
     const terminalName = params.terminalName || session.terminalName;
     const operatorName = currentUser?.name || 'Operador PDV';
+    const idempotencyKey = `vd:${sale.id}:${params.splitId || Math.round(totalPaidAccumulated * 100)}:${Math.round(grossAmount * 100)}`;
 
     // Update PaymentSplit history on sale without losing prior paid entries
-    const stampedNewSplits: PaymentSplit[] = params.payments.map(p => ({
+    const stampedNewSplits: PaymentSplit[] = (params.payments || []).map(p => ({
       ...p,
       status: 'pago',
       paidAt: settledDateOnly,
@@ -5179,19 +5411,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    updateDirectSale(sale.id, {
+    const saleUpdates: Partial<DirectSale> = {
       paymentStatus: isFullyPaid ? 'pago' : 'pendente',
       paymentMethod: params.paymentMethod,
       payments: updatedPayments,
       settledInPdvAt: isFullyPaid ? settledAt : sale.settledInPdvAt,
       pdvSessionId: session.id,
       pdvTerminal: terminalName
-    });
+    };
+    directSalesRef.current = directSalesRef.current.map(s => (s.id === sale.id ? { ...s, ...saleUpdates } : s));
+    updateDirectSale(sale.id, saleUpdates);
 
     const clientSnap = resolveClientSnapshot(sale.clientId, sale.clientName);
 
     const movement: CashRegisterMovement = {
-      id: `cm-vd-${Date.now()}`,
+      id: `cm-vd-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       sessionId: session.id,
       type: 'recebimento_venda',
       sourceType: 'venda',
@@ -5210,7 +5444,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       nsu: generatedNsu,
       terminalName,
       operatorName,
-      createdAt: settledAt
+      createdAt: settledAt,
+      idempotencyKey,
+      settledSplitId: params.splitId
     };
 
     const receiptItems: PaymentReceiptItem[] = (sale.items || []).map(it => ({
@@ -5260,21 +5496,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changeAmount: params.changeAmount,
       nsu: generatedNsu,
       notes: params.notes,
-      createdAt: settledAt
+      createdAt: settledAt,
+      idempotencyKey,
+      settledSplitId: params.splitId
     };
 
-    setCashMovements(prev => [movement, ...prev]);
-    setPaymentReceipts(prev => [receipt, ...prev]);
+    cashMovementsRef.current = deduplicateCashMovements([movement, ...cashMovementsRef.current]);
+    paymentReceiptsRef.current = deduplicateReceipts([receipt, ...paymentReceiptsRef.current]);
+    setCashMovements(prev => deduplicateCashMovements([movement, ...prev]));
+    setPaymentReceipts(prev => deduplicateReceipts([receipt, ...prev]));
     if (apiConfig.isConfigured) {
       runApiMutation(
         () => erpApi.pdv.createMovement(movement),
         () => setCashMovements(prev => prev.filter(m => m.id !== movement.id)),
-        (saved) => setCashMovements(prev => prev.map(m => (m.id === movement.id ? saved : m)))
+        (saved) => setCashMovements(prev => deduplicateCashMovements(prev.map(m => (m.id === movement.id ? saved : m))))
       );
       runApiMutation(
         () => erpApi.pdv.createReceipt(receipt),
         () => setPaymentReceipts(prev => prev.filter(r => r.id !== receipt.id)),
-        (saved) => setPaymentReceipts(prev => prev.map(r => (r.id === receipt.id ? saved : r)))
+        (saved) => setPaymentReceipts(prev => deduplicateReceipts(prev.map(r => (r.id === receipt.id ? saved : r))))
       );
     } else {
       syncCashMovementToCloud(movement);
@@ -5309,36 +5549,84 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       suppressAutoModal?: boolean;
     }
   ): CashRegisterMovement | null => {
-    const order = params.orderOverride || serviceOrders.find(o => o.id === orderId);
-    if (!order) return null;
+    // Prioriza sempre o estado mais recente para evitar re-cobrança por orderOverride desatualizado
+    const liveOrder = serviceOrdersRef.current.find(o => o.id === orderId);
+    const order = liveOrder || params.orderOverride;
+    if (!order || order.status === 'cancelada' || order.convertedToSaleId) return null;
+
+    const existingActiveReceipts = deduplicateReceipts(paymentReceiptsRef.current)
+      .filter(r => r.sourceType === 'os' && r.sourceId === order.id && !r.cancelled)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const existingActiveMovements = deduplicateCashMovements(cashMovementsRef.current)
+      .filter(m => m.sourceType === 'os' && m.sourceId === order.id && !m.cancelled)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const srvTotal = (order.services || []).reduce((a, s) => a + Number(s.price || 0), 0);
+    const prtTotal = (order.parts || []).reduce((a, p) => a + (Number(p.price || 0) * Number(p.quantity || 1)), 0);
+    const orderTotal = Math.max(0, Number((srvTotal + prtTotal + Number(order.visitFee || 0) - Number(order.calculatedDiscount || 0)).toFixed(2)));
+
+    const previouslyPaid = getPaidAmountForSource('os', order.id);
+    const remainingBefore = Math.max(0, Number((orderTotal - previouslyPaid).toFixed(2)));
+
+    // Bloqueia duplicidade se a OS já estiver quitada ou sem saldo restante
+    if (order.paymentStatus === 'pago' || (orderTotal > 0.009 && remainingBefore <= 0.01)) {
+      if (order.paymentStatus !== 'pago') {
+        updateServiceOrder(order.id, { paymentStatus: 'pago' });
+      }
+      if (!params.suppressAutoModal && existingActiveReceipts.length > 0) {
+        setActiveReceiptModal(existingActiveReceipts[0]);
+      }
+      return existingActiveMovements[0] || null;
+    }
+
+    // Bloqueia baixa duplicada da mesma parcela (splitId)
+    if (params.splitId) {
+      const splitAlreadyPaid = (order.payments || []).some(p => p.id === params.splitId && p.status === 'pago');
+      const receiptForSplit = existingActiveReceipts.find(r => r.settledSplitId === params.splitId);
+      if (splitAlreadyPaid || receiptForSplit) {
+        if (!params.suppressAutoModal && (receiptForSplit || existingActiveReceipts[0])) {
+          setActiveReceiptModal(receiptForSplit || existingActiveReceipts[0]);
+        }
+        return existingActiveMovements[0] || null;
+      }
+    }
+
+    const splitsSum = (params.payments || []).reduce((acc, p) => acc + Number(p.amount || 0), 0);
+    const requestedAmount = Number(
+      (params.paidAmount !== undefined
+        ? params.paidAmount
+        : splitsSum > 0
+        ? splitsSum
+        : remainingBefore
+      ).toFixed(2)
+    );
+    const grossAmount =
+      orderTotal > 0.009
+        ? Number(Math.min(requestedAmount, remainingBefore).toFixed(2))
+        : requestedAmount;
+
+    if (grossAmount <= 0.009) {
+      return existingActiveMovements[0] || null;
+    }
+
+    // Trava síncrona contra cliques duplos ou chamadas simultâneas para a mesma OS
+    const lockKey = `os:${order.id}:${params.splitId || 'saldo'}:${grossAmount.toFixed(2)}`;
+    if (!acquireBillingLock(lockKey, 6000)) {
+      if (!params.suppressAutoModal && existingActiveReceipts.length > 0) {
+        setActiveReceiptModal(existingActiveReceipts[0]);
+      }
+      return existingActiveMovements[0] || null;
+    }
 
     let session = activeCashSession;
     if (!session) {
       session = openCashSession(params.terminalName || 'Caixa 01 - Balcão Principal', 0, 'Abertura automática ao receber OS');
     }
 
-    const srvTotal = (order.services || []).reduce((a, s) => a + Number(s.price || 0), 0);
-    const prtTotal = (order.parts || []).reduce((a, p) => a + (Number(p.price || 0) * Number(p.quantity || 1)), 0);
-    const orderTotal = Math.max(0, srvTotal + prtTotal + Number(order.visitFee || 0) - Number(order.calculatedDiscount || 0));
-
-    const previouslyPaid = getPaidAmountForSource('os', order.id);
-    const remainingBefore = Math.max(0, Number((orderTotal - previouslyPaid).toFixed(2)));
-
-    const splitsSum = params.payments.reduce((acc, p) => acc + Number(p.amount || 0), 0);
-    const grossAmount = Number(
-      (params.paidAmount !== undefined
-        ? params.paidAmount
-        : splitsSum > 0
-        ? splitsSum
-        : remainingBefore > 0
-        ? remainingBefore
-        : orderTotal
-      ).toFixed(2)
-    );
-
-    const feeAmount = Number(params.payments.reduce((acc, p) => acc + Number(p.rateAmount || 0), 0).toFixed(2));
+    const feeAmount = Number((params.payments || []).reduce((acc, p) => acc + Number(p.rateAmount || 0), 0).toFixed(2));
     const netAmount = Number(
-      (params.payments.reduce((acc, p) => acc + Number(p.netAmount ?? p.amount ?? 0), 0) || grossAmount - feeAmount).toFixed(2)
+      ((params.payments || []).reduce((acc, p) => acc + Number(p.netAmount ?? p.amount ?? 0), 0) || grossAmount - feeAmount).toFixed(2)
     );
 
     const classification = classifyServiceOrderPayment({
@@ -5354,8 +5642,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const paymentKind: PaymentReceiptKind = params.paymentKind || classification.paymentKind;
 
     // Histórico de pagamentos anteriores (para detalhamento no recibo)
-    const priorReceiptsForOs = paymentReceipts
-      .filter(r => r.sourceType === 'os' && r.sourceId === order.id && !r.cancelled)
+    const priorReceiptsForOs = existingActiveReceipts
+      .slice()
       .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
     let previousPaymentsHistory: PaymentReceiptHistoryEntry[] = priorReceiptsForOs.map(r => ({
@@ -5392,13 +5680,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const generatedNsu = params.nsu || `OSPDV-${Math.floor(100000 + Math.random() * 900000)}`;
     const terminalName = params.terminalName || session.terminalName;
     const operatorName = currentUser?.name || 'Operador PDV';
+    const idempotencyKey = `os:${order.id}:${params.splitId || Math.round(totalPaidAccumulated * 100)}:${Math.round(grossAmount * 100)}`;
 
     const nextStatus =
       order.status === 'orcamento_aberto' || order.status === 'aguardando_aprovacao'
         ? 'aprovada_em_andamento'
         : order.status;
 
-    const stampedNewSplits: PaymentSplit[] = params.payments.map(p => ({
+    const stampedNewSplits: PaymentSplit[] = (params.payments || []).map(p => ({
       ...p,
       status: 'pago',
       paidAt: settledDateOnly,
@@ -5446,7 +5735,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     const movement: CashRegisterMovement = {
-      id: `cm-os-${Date.now()}`,
+      id: `cm-os-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       sessionId: session.id,
       type: 'recebimento_os',
       sourceType: 'os',
@@ -5465,7 +5754,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       nsu: generatedNsu,
       terminalName,
       operatorName,
-      createdAt: settledAt
+      createdAt: settledAt,
+      idempotencyKey,
+      settledSplitId: params.splitId
     };
 
     const receiptItems: PaymentReceiptItem[] = [
@@ -5534,21 +5825,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changeAmount: params.changeAmount,
       nsu: generatedNsu,
       notes: params.notes,
-      createdAt: settledAt
+      createdAt: settledAt,
+      idempotencyKey,
+      settledSplitId: params.splitId
     };
 
-    setCashMovements(prev => [movement, ...prev]);
-    setPaymentReceipts(prev => [receipt, ...prev]);
+    cashMovementsRef.current = deduplicateCashMovements([movement, ...cashMovementsRef.current]);
+    paymentReceiptsRef.current = deduplicateReceipts([receipt, ...paymentReceiptsRef.current]);
+    setCashMovements(prev => deduplicateCashMovements([movement, ...prev]));
+    setPaymentReceipts(prev => deduplicateReceipts([receipt, ...prev]));
     if (apiConfig.isConfigured) {
       runApiMutation(
         () => erpApi.pdv.createMovement(movement),
         () => setCashMovements(prev => prev.filter(m => m.id !== movement.id)),
-        (saved) => setCashMovements(prev => prev.map(m => (m.id === movement.id ? saved : m)))
+        (saved) => setCashMovements(prev => deduplicateCashMovements(prev.map(m => (m.id === movement.id ? saved : m))))
       );
       runApiMutation(
         () => erpApi.pdv.createReceipt(receipt),
         () => setPaymentReceipts(prev => prev.filter(r => r.id !== receipt.id)),
-        (saved) => setPaymentReceipts(prev => prev.map(r => (r.id === receipt.id ? saved : r)))
+        (saved) => setPaymentReceipts(prev => deduplicateReceipts(prev.map(r => (r.id === receipt.id ? saved : r))))
       );
     } else {
       syncCashMovementToCloud(movement);
@@ -5577,25 +5872,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     previousPaymentsHistory?: PaymentReceiptHistoryEntry[];
     notes?: string;
   }): PaymentReceipt | null => {
-    const { order, newlyPaidSplits, previouslyPaid, notes } = params;
-    const validSplits = (newlyPaidSplits || []).filter(s => Number(s.amount || 0) > 0.009);
-    if (validSplits.length === 0) return null;
+    const { order, newlyPaidSplits, notes } = params;
+    if (!order || order.status === 'cancelada' || order.convertedToSaleId) return null;
+
+    const priorReceiptsForOs = deduplicateReceipts(paymentReceiptsRef.current)
+      .filter(r => r.sourceType === 'os' && r.sourceId === order.id && !r.cancelled)
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+    // Filtra splits que já tenham sido lançados em algum recibo ativo desta OS
+    const alreadyReceiptedSplitIds = new Set<string>();
+    priorReceiptsForOs.forEach(r => {
+      if (r.settledSplitId) alreadyReceiptedSplitIds.add(r.settledSplitId);
+      (r.payments || []).forEach(p => {
+        if (p.id) alreadyReceiptedSplitIds.add(p.id);
+      });
+    });
+
+    const validSplits = (newlyPaidSplits || []).filter(
+      s => Number(s.amount || 0) > 0.009 && !alreadyReceiptedSplitIds.has(s.id)
+    );
+    if (validSplits.length === 0) return priorReceiptsForOs[priorReceiptsForOs.length - 1] || null;
 
     const srvTotal = (order.services || []).reduce((a, s) => a + Number(s.price || 0), 0);
     const prtTotal = (order.parts || []).reduce((a, p) => a + (Number(p.price || 0) * Number(p.quantity || 1)), 0);
     const orderTotal = Math.max(0, Number((srvTotal + prtTotal + Number(order.visitFee || 0) - Number(order.calculatedDiscount || 0)).toFixed(2)));
-    const amountPaidNow = Number(validSplits.reduce((acc, s) => acc + Number(s.amount || 0), 0).toFixed(2));
+
+    const paidFromReceipts = Number(
+      priorReceiptsForOs.reduce((acc, r) => acc + Number(r.amountPaidNow || 0), 0).toFixed(2)
+    );
+    const effectivePreviouslyPaid = Math.max(Number(params.previouslyPaid || 0), paidFromReceipts);
+    const remainingBefore = Math.max(0, Number((orderTotal - effectivePreviouslyPaid).toFixed(2)));
+
+    // Se a OS já tem recibos ativos cobrindo 100% do total, não gera recibo duplicado
+    if (orderTotal > 0.009 && remainingBefore <= 0.01) {
+      return priorReceiptsForOs[priorReceiptsForOs.length - 1] || null;
+    }
+
+    const rawAmountPaidNow = Number(validSplits.reduce((acc, s) => acc + Number(s.amount || 0), 0).toFixed(2));
+    const amountPaidNow =
+      orderTotal > 0.009
+        ? Number(Math.min(rawAmountPaidNow, remainingBefore).toFixed(2))
+        : rawAmountPaidNow;
     if (amountPaidNow <= 0.009) return null;
+
+    // Trava síncrona contra cliques duplos ou reenvio ao salvar a OS
+    const lockKey = `os-direto:${order.id}:${amountPaidNow.toFixed(2)}`;
+    if (!acquireBillingLock(lockKey, 6000)) {
+      return priorReceiptsForOs[priorReceiptsForOs.length - 1] || null;
+    }
 
     const classification = classifyServiceOrderPayment({
       orderTotal,
-      previouslyPaid,
+      previouslyPaid: effectivePreviouslyPaid,
       amountPaidNow
     });
-
-    const priorReceiptsForOs = paymentReceipts
-      .filter(r => r.sourceType === 'os' && r.sourceId === order.id && !r.cancelled)
-      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
     const previousPaymentsHistory: PaymentReceiptHistoryEntry[] =
       params.previousPaymentsHistory && params.previousPaymentsHistory.length > 0
@@ -5653,6 +5983,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const nowIso = new Date().toISOString();
     const primaryMethod: PaymentMethod = validSplits[0]?.method || order.paymentMethod || 'pix';
+    const idempotencyKey = `os-direto:${order.id}:${Math.round(classification.totalPaidAccumulated * 100)}:${Math.round(amountPaidNow * 100)}`;
+
     const receipt: PaymentReceipt = {
       id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       receiptNumber: generateNextReceiptNumber(),
@@ -5661,7 +5993,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sourceCode: order.code,
       cashSessionId: activeCashSession?.id || 'os-direto',
       cashSessionCode: activeCashSession?.code,
-      cashMovementId: `cm-os-direto-${Date.now()}`,
+      cashMovementId: `cm-os-direto-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       terminalName: 'Lançamento Direto na OS',
       operatorName: currentUser?.name || 'Operador',
       clientId: clientSnap.clientId,
@@ -5674,22 +6006,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       payments: validSplits,
       paymentKind: classification.paymentKind,
       orderTotal,
-      previouslyPaid,
+      previouslyPaid: effectivePreviouslyPaid,
       previousPaymentsHistory,
       amountPaidNow,
       totalPaidAccumulated: classification.totalPaidAccumulated,
       remainingBalance: classification.remainingBalance,
       isFullyPaid: classification.isFullyPaid,
       notes,
-      createdAt: nowIso
+      createdAt: nowIso,
+      idempotencyKey,
+      settledSplitId: validSplits.length === 1 ? validSplits[0].id : undefined
     };
 
-    setPaymentReceipts(prev => [receipt, ...prev]);
+    paymentReceiptsRef.current = deduplicateReceipts([receipt, ...paymentReceiptsRef.current]);
+    setPaymentReceipts(prev => deduplicateReceipts([receipt, ...prev]));
     if (apiConfig.isConfigured) {
       runApiMutation(
         () => erpApi.pdv.createReceipt(receipt),
         () => setPaymentReceipts(prev => prev.filter(r => r.id !== receipt.id)),
-        (saved) => setPaymentReceipts(prev => prev.map(r => (r.id === receipt.id ? saved : r)))
+        (saved) => setPaymentReceipts(prev => deduplicateReceipts(prev.map(r => (r.id === receipt.id ? saved : r))))
       );
     } else {
       syncPaymentReceiptToCloud(receipt);
@@ -6304,16 +6639,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const toggleDirectSalePayment = (saleId: string) => {
-    const target = directSales.find(s => s.id === saleId);
-    if (!target) return;
+    const target = directSalesRef.current.find(s => s.id === saleId);
+    if (!target || target.status === 'cancelada') return;
 
     if (target.paymentStatus === 'pago') {
-      updateDirectSale(saleId, { paymentStatus: 'pendente' });
+      // Ao reabrir uma venda paga, cancela recibos e movimentações de caixa vinculados para evitar duplicidade ao dar baixa novamente
+      cancelActiveChargesForSource('venda', saleId, `Reabertura da venda ${target.code} no Financeiro`);
+      const reopenedPayments = (target.payments || []).map(p => ({
+        ...p,
+        status: 'pendente' as const,
+        paidAt: undefined
+      }));
+      updateDirectSale(saleId, {
+        paymentStatus: 'pendente',
+        payments: reopenedPayments,
+        settledInPdvAt: undefined
+      });
       return;
     }
 
+    const total = Math.max(0, Number(target.total || 0));
     const paidSoFar = getPaidAmountForSource('venda', target.id);
-    const remaining = Math.max(0, Number((target.total - paidSoFar).toFixed(2))) || target.total;
+    const remaining = Math.max(0, Number((total - paidSoFar).toFixed(2)));
+    if (total > 0.009 && remaining <= 0.01) {
+      updateDirectSale(saleId, { paymentStatus: 'pago' });
+      return;
+    }
+
     const method = target.paymentMethod || 'pix';
     settleSaleInPdv(target.id, {
       payments: [{ id: `fin-${Date.now()}`, method, amount: remaining, netAmount: remaining }],
@@ -6325,21 +6677,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const toggleServiceOrderPayment = (orderId: string) => {
-    const target = serviceOrders.find(o => o.id === orderId);
-    if (!target) return;
+    const target = serviceOrdersRef.current.find(o => o.id === orderId);
+    if (!target || target.status === 'cancelada' || target.convertedToSaleId) return;
 
     if (target.paymentStatus === 'pago') {
-      updateServiceOrder(orderId, { paymentStatus: 'pendente' });
+      // Ao reabrir uma OS paga, cancela recibos e movimentações de caixa vinculados para evitar duplicidade ao receber novamente
+      cancelActiveChargesForSource('os', orderId, `Reabertura da OS ${target.code} no Financeiro`);
+      const reopenedPayments = (target.payments || []).map(p => ({
+        ...p,
+        status: 'pendente' as const,
+        paidAt: undefined
+      }));
+      updateServiceOrder(orderId, {
+        paymentStatus: 'pendente',
+        payments: reopenedPayments,
+        settledInPdvAt: undefined
+      });
       return;
     }
 
     const srvTotal = (target.services || []).reduce((a, s) => a + Number(s.price || 0), 0);
     const prtTotal = (target.parts || []).reduce((a, p) => a + Number(p.price || 0) * Number(p.quantity || 1), 0);
-    const orderTotal = Math.max(0, srvTotal + prtTotal + Number(target.visitFee || 0) - Number(target.calculatedDiscount || 0));
+    const orderTotal = Math.max(0, Number((srvTotal + prtTotal + Number(target.visitFee || 0) - Number(target.calculatedDiscount || 0)).toFixed(2)));
     const paidSoFar = getPaidAmountForSource('os', target.id);
-    const remaining = Math.max(0, Number((orderTotal - paidSoFar).toFixed(2))) || orderTotal;
-    const method = target.paymentMethod || 'pix';
+    const remaining = Math.max(0, Number((orderTotal - paidSoFar).toFixed(2)));
+    if (orderTotal > 0.009 && remaining <= 0.01) {
+      updateServiceOrder(orderId, { paymentStatus: 'pago' });
+      return;
+    }
 
+    const method = target.paymentMethod || 'pix';
     settleServiceOrderInPdv(target.id, {
       payments: [{ id: `fin-os-${Date.now()}`, method, amount: remaining, netAmount: remaining }],
       paymentMethod: method,

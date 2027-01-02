@@ -1066,11 +1066,13 @@ export const CustomerPortalView: React.FC = () => {
                       </div>
 
                       <button
+                        type="button"
+                        disabled={ord.paymentStatus === 'pago'}
                         onClick={() => {
+                          if (ord.paymentStatus === 'pago') return;
                           updateServiceOrder(ord.id, { paymentStatus: 'pago' });
-                          alert('Pagamento registrado com sucesso!');
                         }}
-                        className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs cursor-pointer"
+                        className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg shadow-xs cursor-pointer"
                       >
                         Pagar via Pix / Boleto
                       </button>

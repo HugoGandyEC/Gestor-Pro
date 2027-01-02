@@ -200,6 +200,8 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
   const [posFeedback, setPosFeedback] = useState<string | null>(null);
   const [posClientSuccess, setPosClientSuccess] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const checkoutLockRef = React.useRef<number>(0);
+  const posCreateLockRef = React.useRef<number>(0);
 
   useEffect(() => {
     if (companySettings.defaultClientId) {
@@ -456,13 +458,15 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
     }[] = [];
 
     serviceOrders
-      .filter(o => o.paymentStatus !== 'pago' && o.status !== 'cancelada')
+      .filter(o => o.paymentStatus !== 'pago' && o.status !== 'cancelada' && !o.convertedToSaleId)
       .forEach(o => {
         const srvTotal = (o.services || []).reduce((a, s) => a + Number(s.price || 0), 0);
         const prtTotal = (o.parts || []).reduce((a, p) => a + Number(p.price || 0) * Number(p.quantity || 1), 0);
-        const orderTotal = Math.max(0, srvTotal + prtTotal + Number(o.visitFee || 0) - Number(o.calculatedDiscount || 0));
+        const orderTotal = Math.max(0, Number((srvTotal + prtTotal + Number(o.visitFee || 0) - Number(o.calculatedDiscount || 0)).toFixed(2)));
         const alreadyPaid = getPaidAmountForSource('os', o.id);
         const remaining = Math.max(0, Number((orderTotal - alreadyPaid).toFixed(2)));
+        // Já quitada em recibos ativos — não reexibir como cobrança pendente
+        if (orderTotal > 0.009 && remaining <= 0.01) return;
 
         const lines: { label: string; qty: number; total: number }[] = [
           ...(o.services || []).map(s => ({ label: `Serviço: ${s.name}`, qty: 1, total: Number(s.price || 0) })),
@@ -479,7 +483,7 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
           clientId: o.clientId,
           clientName: o.clientName,
           date: o.openDate,
-          total: remaining > 0 ? remaining : orderTotal,
+          total: remaining,
           orderTotal,
           alreadyPaid,
           sentToPdvAt: o.sentToPdvAt,
@@ -494,9 +498,11 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
     directSales
       .filter(s => s.paymentStatus !== 'pago' && s.status !== 'cancelada')
       .forEach(s => {
-        const orderTotal = Number(s.total || 0);
+        const orderTotal = Math.max(0, Number(s.total || 0));
         const alreadyPaid = getPaidAmountForSource('venda', s.id);
         const remaining = Math.max(0, Number((orderTotal - alreadyPaid).toFixed(2)));
+        // Já quitada em recibos ativos — não reexibir como cobrança pendente
+        if (orderTotal > 0.009 && remaining <= 0.01) return;
 
         items.push({
           kind: 'sale',
@@ -505,7 +511,7 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
           clientId: s.clientId,
           clientName: s.clientName,
           date: s.date,
-          total: remaining > 0 ? remaining : orderTotal,
+          total: remaining,
           orderTotal,
           alreadyPaid,
           sentToPdvAt: s.sentToPdvAt,
@@ -701,6 +707,8 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
   // Confirm settlement in Caixa (auto-generates and pops PaymentReceiptModal)
   const handleConfirmSettlement = () => {
     if (!checkoutTarget) return;
+    const nowMs = Date.now();
+    if (nowMs - checkoutLockRef.current < 3000) return;
     setCheckoutError(null);
 
     const amountToSettle = effectiveCheckoutAmount;
@@ -796,6 +804,8 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
         : checkoutTarget.alreadyPaid <= 0
         ? 'entrada'
         : 'parcial';
+
+    checkoutLockRef.current = Date.now();
 
     if (checkoutTarget.kind === 'sale') {
       settleSaleInPdv(checkoutTarget.id, {
@@ -894,6 +904,9 @@ export const PdvView: React.FC<PdvViewProps> = ({ externalSaleTrigger }) => {
       setPosFeedback('Adicione pelo menos um produto no carrinho do PDV antes de finalizar.');
       return;
     }
+    const nowMs = Date.now();
+    if (nowMs - posCreateLockRef.current < 2000) return;
+    posCreateLockRef.current = nowMs;
     setPosFeedback(null);
 
     const client = clients.find(c => c.id === posClientId);

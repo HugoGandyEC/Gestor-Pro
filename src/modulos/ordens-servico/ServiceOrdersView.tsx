@@ -445,6 +445,9 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
   } | null>(null);
   const [materialActionBanner, setMaterialActionBanner] = useState<string | null>(null);
   const [copiedClientListId, setCopiedClientListId] = useState<string | null>(null);
+  const osSubmitLockRef = React.useRef<number>(0);
+  const osSettleLockRef = React.useRef<number>(0);
+  const linkedSaleLockRef = React.useRef<number>(0);
 
   const handleMaterialsAddToOS = (selectedItems: SelectedChecklistMaterial[]) => {
     setParts(prev => {
@@ -483,6 +486,9 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
 
   const handleMaterialsCreateDirectSale = (selectedItems: SelectedChecklistMaterial[]) => {
     if (selectedItems.length === 0) return null;
+    const nowMs = Date.now();
+    if (nowMs - linkedSaleLockRef.current < 3000) return null;
+    linkedSaleLockRef.current = nowMs;
     const selectedClient = clients.find(c => c.id === clientId);
     const total = Number(
       selectedItems
@@ -1492,7 +1498,7 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
     } else {
       setPayments([
         buildPaymentSplitWithFees({
-          id: `pay-${Date.now()}`,
+          id: `os-default-${os.id}`,
           method: os.paymentMethod || 'pix',
           entryType: 'vista',
           dueDate: os.openDate || today,
@@ -1580,9 +1586,9 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
 
     const srvTotal = os.services.reduce((a, s) => a + Number(s.price || 0), 0);
     const prtTotal = os.parts.reduce((a, p) => a + (Number(p.price || 0) * Number(p.quantity || 1)), 0);
-    const grandTotal = Math.max(0, srvTotal + prtTotal + Number(os.visitFee || 0) - Number(os.calculatedDiscount || 0));
+    const grandTotal = Math.max(0, Number((srvTotal + prtTotal + Number(os.visitFee || 0) - Number(os.calculatedDiscount || 0)).toFixed(2)));
     const paidSoFar = getPaidAmountForSource('os', os.id);
-    const remaining = Math.max(0, Number((grandTotal - paidSoFar).toFixed(2))) || grandTotal;
+    const remaining = Math.max(0, Number((grandTotal - paidSoFar).toFixed(2)));
 
     setPdvPayMode('full');
     setPdvPartialAmount(remaining);
@@ -1601,6 +1607,10 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
 
   const handleSendToPDVTerminal = () => {
     if (!chargingOS) return;
+    if (chargingOS.paymentStatus === 'pago') {
+      setPdvSuccessMessage(`A OS ${chargingOS.code} já está quitada e não precisa ser enviada para cobrança.`);
+      return;
+    }
     const terminalName =
       pdvTerminal === 'caixa_01' || pdvTerminal === 'pdv-01'
         ? 'Caixa 01 - Balcão Principal'
@@ -1615,17 +1625,33 @@ export const ServiceOrdersView: React.FC<ServiceOrdersViewProps> = ({
 
   const handleSettleInPDV = () => {
     if (!chargingOS) return;
-    const srvTotal = chargingOS.services.reduce((a, s) => a + Number(s.price || 0), 0);
-    const prtTotal = chargingOS.parts.reduce((a, p) => a + (Number(p.price || 0) * Number(p.quantity || 1)), 0);
-    const grandTotal = Math.max(0, srvTotal + prtTotal + Number(chargingOS.visitFee || 0) - Number(chargingOS.calculatedDiscount || 0));
-    const paidSoFar = getPaidAmountForSource('os', chargingOS.id);
-    const remaining = Math.max(0, Number((grandTotal - paidSoFar).toFixed(2))) || grandTotal;
+    const nowMs = Date.now();
+    if (nowMs - osSettleLockRef.current < 3000) return;
+
+    const liveOs = serviceOrders.find(o => o.id === chargingOS.id) || chargingOS;
+    const srvTotal = liveOs.services.reduce((a, s) => a + Number(s.price || 0), 0);
+    const prtTotal = liveOs.parts.reduce((a, p) => a + (Number(p.price || 0) * Number(p.quantity || 1)), 0);
+    const grandTotal = Math.max(0, Number((srvTotal + prtTotal + Number(liveOs.visitFee || 0) - Number(liveOs.calculatedDiscount || 0)).toFixed(2)));
+    const paidSoFar = getPaidAmountForSource('os', liveOs.id);
+    const remaining = Math.max(0, Number((grandTotal - paidSoFar).toFixed(2)));
+
+    if (liveOs.paymentStatus === 'pago' || (grandTotal > 0.009 && remaining <= 0.01)) {
+      const existingRecs = getReceiptsForSource('os', liveOs.id).filter(r => !r.cancelled);
+      if (existingRecs.length > 0) {
+        openReceiptModal(existingRecs[0]);
+      }
+      setChargingOS(null);
+      setPdvSuccessMessage(null);
+      return;
+    }
+
+    osSettleLockRef.current = nowMs;
 
     let amountToSettle = remaining;
     if (pdvPayMode === 'partial') {
       amountToSettle = Math.max(0.01, Math.min(remaining, Number(pdvPartialAmount) || remaining));
     } else if (pdvPayMode === 'installment' && pdvSelectedSplitId) {
-      const sp = (chargingOS.payments || []).find(p => p.id === pdvSelectedSplitId);
+      const sp = (liveOs.payments || []).find(p => p.id === pdvSelectedSplitId);
       if (sp) amountToSettle = Math.min(remaining, Number(sp.amount || remaining));
     }
 
@@ -1710,6 +1736,8 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
 
   const handleCreateOS = (e: React.FormEvent) => {
     e.preventDefault();
+    const nowSubmitMs = Date.now();
+    if (nowSubmitMs - osSubmitLockRef.current < 1500) return;
     setOsFormError(null);
 
     const clientObj = clients.find(c => c.id === clientId);
@@ -1829,20 +1857,27 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
     const currentPaidSplits = (payments || []).filter(p => p.status === 'pago' && Number(p.amount || 0) > 0.009);
     const totalPaidInForm = Number(currentPaidSplits.reduce((acc, p) => acc + Number(p.amount || 0), 0).toFixed(2));
 
+    osSubmitLockRef.current = Date.now();
+
     if (editingOSId) {
       const previousOrder = serviceOrders.find(o => o.id === editingOSId);
       const prevPaidSplits = (previousOrder?.payments || []).filter(p => p.status === 'pago' && Number(p.amount || 0) > 0.009);
       const prevPaidIds = new Set(prevPaidSplits.map(p => p.id));
       const newlyPaidSplits = currentPaidSplits.filter(p => !prevPaidIds.has(p.id));
+      const paidByReceipts = previousOrder ? getPaidAmountForSource('os', editingOSId) : 0;
       const previouslyPaidAmount = previousOrder
         ? Math.max(
-            getPaidAmountForSource('os', editingOSId),
+            paidByReceipts,
             Number(prevPaidSplits.reduce((acc, p) => acc + Number(p.amount || 0), 0).toFixed(2))
           )
         : 0;
+      const netAdditionalPaid = Math.max(0, Number((totalPaidInForm - previouslyPaidAmount).toFixed(2)));
+      const wasAlreadyFullyPaid =
+        previousOrder?.paymentStatus === 'pago' ||
+        (grandTotal > 0.009 && previouslyPaidAmount >= grandTotal - 0.01);
 
       const updatedPaymentStatus: ServiceOrder['paymentStatus'] =
-        grandTotal > 0.009 && (previouslyPaidAmount + newlyPaidSplits.reduce((a, p) => a + Number(p.amount || 0), 0)) >= grandTotal - 0.01
+        grandTotal > 0.009 && (previouslyPaidAmount + netAdditionalPaid) >= grandTotal - 0.01
           ? 'pago'
           : totalPaidInForm >= grandTotal - 0.01 && grandTotal > 0.009
           ? 'pago'
@@ -1889,7 +1924,8 @@ Após o pagamento, envie o comprovante por aqui. Obrigado!`;
 
       updateServiceOrder(editingOSId, orderUpdates);
 
-      if (previousOrder && newlyPaidSplits.length > 0) {
+      // Só gera novo recibo na edição se a OS ainda não estava quitada e houve acréscimo real no valor pago
+      if (previousOrder && !wasAlreadyFullyPaid && newlyPaidSplits.length > 0 && netAdditionalPaid > 0.01) {
         registerOsDirectPaymentReceipt({
           order: { ...previousOrder, ...orderUpdates } as ServiceOrder,
           newlyPaidSplits,

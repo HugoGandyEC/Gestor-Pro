@@ -211,6 +211,9 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
       .join(' + ');
   };
 
+  const saleSubmitLockRef = React.useRef<number>(0);
+  const saleChargeLockRef = React.useRef<number>(0);
+
   useEffect(() => {
     const activeSale = chargingSale || detailSale;
     if (!activeSale) return;
@@ -531,6 +534,9 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
   };
 
   const handleSaveSale = (mode: 'queue_only' | 'go_to_pdv' | 'settle_now') => {
+    const nowSubmitMs = Date.now();
+    if (nowSubmitMs - saleSubmitLockRef.current < 1500) return;
+
     const client = clientId ? clients.find(c => c.id === clientId) : undefined;
     const validItems = items.filter(it => it.name.trim() !== '' && Number(it.quantity) > 0);
     if (validItems.length === 0) {
@@ -555,6 +561,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
       return;
     }
 
+    saleSubmitLockRef.current = nowSubmitMs;
     setSaleError(null);
 
     const finalPriceType: 'varejo' | 'atacado' =
@@ -566,6 +573,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
     let savedSaleId = '';
     let savedSaleCode = '';
     let saleObjForSettle: DirectSale | undefined;
+    const isEditingAlreadyPaid = editingSale?.paymentStatus === 'pago';
 
     const fallbackClientName = companySettings.defaultClientName?.trim() || 'Venda Balcão Avulsa';
     const fallbackPaymentMethod: PaymentMethod = companySettings.defaultPaymentMethod || 'pix';
@@ -584,7 +592,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
         paymentMethod: enrichedPayments[0]?.method || fallbackPaymentMethod,
         payments: enrichedPayments,
         pdvTerminal: targetTerminal,
-        sentToPdvAt: nowIso
+        sentToPdvAt: isEditingAlreadyPaid ? editingSale.sentToPdvAt : nowIso
       });
       savedSaleId = editingSale.id;
       savedSaleCode = editingSale.code;
@@ -602,7 +610,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
         paymentMethod: enrichedPayments[0]?.method || fallbackPaymentMethod,
         payments: enrichedPayments,
         pdvTerminal: targetTerminal,
-        sentToPdvAt: nowIso
+        sentToPdvAt: isEditingAlreadyPaid ? editingSale.sentToPdvAt : nowIso
       };
     } else {
       const createdSale = addDirectSale({
@@ -627,15 +635,23 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
       saleObjForSettle = createdSale;
     }
 
-    if (mode === 'settle_now' && saleObjForSettle) {
-      settleSaleInPdv(savedSaleId, {
-        payments: enrichedPayments,
-        paymentMethod: enrichedPayments[0]?.method || fallbackPaymentMethod,
-        terminalName: targetTerminal,
-        saleOverride: saleObjForSettle,
-        paidAmount: modalTotal
-      });
-      showToast(`Venda ${savedSaleCode} recebida e recibo emitido!`);
+    if (isEditingAlreadyPaid) {
+      showToast(`Venda ${savedSaleCode} atualizada (já quitada — nenhum recibo duplicado emitido).`);
+    } else if (mode === 'settle_now' && saleObjForSettle) {
+      const paidSoFar = getPaidAmountForSource('venda', savedSaleId);
+      const remaining = Math.max(0, Number((modalTotal - paidSoFar).toFixed(2)));
+      if (remaining > 0.01 || modalTotal <= 0.009) {
+        settleSaleInPdv(savedSaleId, {
+          payments: enrichedPayments,
+          paymentMethod: enrichedPayments[0]?.method || fallbackPaymentMethod,
+          terminalName: targetTerminal,
+          saleOverride: saleObjForSettle,
+          paidAmount: remaining > 0.01 ? remaining : modalTotal
+        });
+        showToast(`Venda ${savedSaleCode} recebida e recibo emitido!`);
+      } else {
+        showToast(`Venda ${savedSaleCode} já possui pagamento quitado.`);
+      }
     } else if (mode === 'go_to_pdv') {
       sendSaleToPdv(savedSaleId, targetTerminal);
       setIsModalOpen(false);
@@ -2077,7 +2093,7 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
               {/* Total & Partial Summary */}
               {(() => {
                 const paidSoFar = getPaidAmountForSource('venda', chargingSale.id);
-                const remaining = Math.max(0, Number((chargingSale.total - paidSoFar).toFixed(2))) || chargingSale.total;
+                const remaining = Math.max(0, Number((chargingSale.total - paidSoFar).toFixed(2)));
                 const amountToPay =
                   salePayMode === 'partial'
                     ? Math.max(0.01, Math.min(remaining, Number(salePartialAmount) || remaining * 0.5))
@@ -2395,8 +2411,21 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
                   <button
                     type="button"
                     onClick={() => {
-                      const paidSoFar = getPaidAmountForSource('venda', chargingSale.id);
-                      const remaining = Math.max(0, Number((chargingSale.total - paidSoFar).toFixed(2))) || chargingSale.total;
+                      const nowMs = Date.now();
+                      if (nowMs - saleChargeLockRef.current < 3000) return;
+
+                      const liveSale = directSales.find(s => s.id === chargingSale.id) || chargingSale;
+                      const paidSoFar = getPaidAmountForSource('venda', liveSale.id);
+                      const remaining = Math.max(0, Number((liveSale.total - paidSoFar).toFixed(2)));
+                      if (liveSale.paymentStatus === 'pago' || (liveSale.total > 0.009 && remaining <= 0.01)) {
+                        const recs = getReceiptsForSource('venda', liveSale.id).filter(r => !r.cancelled);
+                        if (recs.length > 0) openReceiptModal(recs[0]);
+                        setChargingSale(null);
+                        setPdvSuccessMessage(null);
+                        setChargingError(null);
+                        return;
+                      }
+
                       const amountToPay =
                         salePayMode === 'partial'
                           ? Math.max(0.01, Math.min(remaining, Number(salePartialAmount) || remaining))
@@ -2409,11 +2438,12 @@ export const SalesView: React.FC<SalesViewProps> = ({ onSendToPdvAndNavigate }) 
                         );
                         return;
                       }
-                      settleSaleInPdv(chargingSale.id, {
+                      saleChargeLockRef.current = nowMs;
+                      settleSaleInPdv(liveSale.id, {
                         payments: validSplits,
                         paymentMethod: validSplits[0].method,
                         terminalName: pdvTerminal,
-                        saleOverride: chargingSale,
+                        saleOverride: liveSale,
                         paidAmount: amountToPay
                       });
                       setChargingSale(null);

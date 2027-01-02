@@ -777,6 +777,46 @@ export function createMysqlApiRouter(): Router {
         return;
       }
       const pool = getMysqlPool();
+
+      const moveType = toText(rec.type, 64);
+      const sourceType = toText(rec.sourceType, 32);
+      const sourceId = toText(rec.sourceId, 120);
+      const grossAmount = toNumber(rec.grossAmount);
+      const isReceiptMove = moveType === 'recebimento_venda' || moveType === 'recebimento_os';
+
+      if (isReceiptMove && sourceType && sourceId && !rec.cancelled) {
+        const [existingRows] = await pool.execute<RowDataPacket[]>(
+          'SELECT payload FROM cash_movements WHERE source_type = ? AND source_id = ? ORDER BY created_at_iso DESC LIMIT 50',
+          [sourceType, sourceId]
+        );
+        const recTs = rec.createdAt ? new Date(String(rec.createdAt)).getTime() : Date.now();
+        const recIdem = typeof rec.idempotencyKey === 'string' ? rec.idempotencyKey : '';
+        const recSplitId = typeof rec.settledSplitId === 'string' ? rec.settledSplitId : '';
+
+        for (const row of existingRows) {
+          const existing = parseJsonColumn<Record<string, unknown>>(row.payload);
+          if (!existing || existing.cancelled || existing.id === rec.id) continue;
+          const existingIdem = typeof existing.idempotencyKey === 'string' ? existing.idempotencyKey : '';
+          const existingSplitId = typeof existing.settledSplitId === 'string' ? existing.settledSplitId : '';
+          const existingAmt = toNumber(existing.grossAmount);
+          const existingTs = existing.createdAt ? new Date(String(existing.createdAt)).getTime() : 0;
+
+          const sameIdem = Boolean(recIdem && existingIdem && recIdem === existingIdem);
+          const sameSplit = Boolean(recSplitId && existingSplitId && recSplitId === existingSplitId);
+          const sameWindow =
+            existing.type === moveType &&
+            Math.abs(existingAmt - grossAmount) <= 0.01 &&
+            Number.isFinite(recTs) &&
+            Number.isFinite(existingTs) &&
+            Math.abs(recTs - existingTs) <= 15_000;
+
+          if (sameIdem || sameSplit || sameWindow) {
+            res.status(200).json(existing);
+            return;
+          }
+        }
+      }
+
       await pool.execute(
         `INSERT INTO cash_movements
           (id, session_id, movement_type, source_type, source_id, gross_amount, created_at_iso, payload)
@@ -788,10 +828,10 @@ export function createMysqlApiRouter(): Router {
         [
           rec.id,
           toText(rec.sessionId, 120),
-          toText(rec.type, 64),
-          toText(rec.sourceType, 32),
-          toText(rec.sourceId, 120),
-          toNumber(rec.grossAmount),
+          moveType,
+          sourceType,
+          sourceId,
+          grossAmount,
           toText(rec.createdAt, 64),
           JSON.stringify(rec)
         ]
@@ -886,6 +926,83 @@ export function createMysqlApiRouter(): Router {
         return;
       }
       const pool = getMysqlPool();
+
+      const sourceType = toText(rec.sourceType, 32);
+      const sourceId = toText(rec.sourceId, 120);
+      const amountPaid = toNumber(rec.amountPaidNow);
+      const orderTotal = toNumber(rec.orderTotal);
+
+      if (sourceType && sourceId && !rec.cancelled) {
+        const [existingRows] = await pool.execute<RowDataPacket[]>(
+          'SELECT payload FROM payment_receipts WHERE source_type = ? AND source_id = ? ORDER BY created_at_iso DESC LIMIT 50',
+          [sourceType, sourceId]
+        );
+        const recTs = rec.createdAt ? new Date(String(rec.createdAt)).getTime() : Date.now();
+        const recMoveId = typeof rec.cashMovementId === 'string' ? rec.cashMovementId : '';
+        const recIdem = typeof rec.idempotencyKey === 'string' ? rec.idempotencyKey : '';
+        const recSplitId = typeof rec.settledSplitId === 'string' ? rec.settledSplitId : '';
+
+        let existingActivePaidSum = 0;
+        let latestActive: Record<string, unknown> | null = null;
+
+        for (const row of existingRows) {
+          const existing = parseJsonColumn<Record<string, unknown>>(row.payload);
+          if (!existing || existing.cancelled || existing.id === rec.id) continue;
+          if (!latestActive) latestActive = existing;
+          const existingAmt = toNumber(existing.amountPaidNow);
+          existingActivePaidSum += existingAmt;
+
+          const existingMoveId = typeof existing.cashMovementId === 'string' ? existing.cashMovementId : '';
+          const existingIdem = typeof existing.idempotencyKey === 'string' ? existing.idempotencyKey : '';
+          const existingSplitId = typeof existing.settledSplitId === 'string' ? existing.settledSplitId : '';
+          const existingTs = existing.createdAt ? new Date(String(existing.createdAt)).getTime() : 0;
+
+          const sameMove = Boolean(recMoveId && existingMoveId && recMoveId === existingMoveId);
+          const sameIdem = Boolean(recIdem && existingIdem && recIdem === existingIdem);
+          const sameSplit = Boolean(recSplitId && existingSplitId && recSplitId === existingSplitId);
+          const sameWindow =
+            Math.abs(existingAmt - amountPaid) <= 0.01 &&
+            Number.isFinite(recTs) &&
+            Number.isFinite(existingTs) &&
+            Math.abs(recTs - existingTs) <= 15_000;
+
+          if (sameMove || sameIdem || sameSplit || sameWindow) {
+            res.status(200).json(existing);
+            return;
+          }
+        }
+
+        // Impede emissão de recibo duplicado se a OS/Venda já estiver 100% coberta por recibos ativos
+        if (orderTotal > 0.009 && existingActivePaidSum >= orderTotal - 0.01 && latestActive) {
+          res.status(200).json(latestActive);
+          return;
+        }
+      }
+
+      // Garante numeração sequencial única de recibo mesmo em requisições simultâneas de múltiplos dispositivos
+      let finalReceiptNumber = toText(rec.receiptNumber, 64);
+      if (finalReceiptNumber) {
+        const [numCollision] = await pool.execute<RowDataPacket[]>(
+          'SELECT id FROM payment_receipts WHERE receipt_number = ? AND id <> ? LIMIT 1',
+          [finalReceiptNumber, rec.id]
+        );
+        if (numCollision.length > 0) {
+          const year = new Date().getFullYear();
+          const prefix = `REC-${year}-`;
+          const [allNums] = await pool.execute<RowDataPacket[]>(
+            'SELECT receipt_number FROM payment_receipts WHERE receipt_number LIKE ?',
+            [`${prefix}%`]
+          );
+          let maxSeq = 0;
+          for (const row of allNums) {
+            const num = parseInt(String(row.receipt_number || '').replace(prefix, ''), 10);
+            if (!Number.isNaN(num) && num > maxSeq) maxSeq = num;
+          }
+          finalReceiptNumber = `${prefix}${String(maxSeq + 1).padStart(4, '0')}`;
+          rec.receiptNumber = finalReceiptNumber;
+        }
+      }
+
       await pool.execute(
         `INSERT INTO payment_receipts
           (id, receipt_number, source_type, source_id, client_id, amount_paid, created_at_iso, payload)
@@ -896,11 +1013,11 @@ export function createMysqlApiRouter(): Router {
           payload = VALUES(payload)`,
         [
           rec.id,
-          toText(rec.receiptNumber, 64),
-          toText(rec.sourceType, 32),
-          toText(rec.sourceId, 120),
+          finalReceiptNumber,
+          sourceType,
+          sourceId,
           toText(rec.clientId, 120),
-          toNumber(rec.amountPaidNow),
+          amountPaid,
           toText(rec.createdAt, 64),
           JSON.stringify(rec)
         ]

@@ -67,13 +67,19 @@ export const FinancialView: React.FC = () => {
   const [osPayAmount, setOsPayAmount] = useState<number>(0);
   const [osPayMethod, setOsPayMethod] = useState<PaymentMethod>(companySettings.defaultPaymentMethod || 'pix');
   const [osPayNotes, setOsPayNotes] = useState<string>('');
+  const finOsPayLockRef = React.useRef<number>(0);
 
   const handleOpenOsPaymentModal = (orderId: string) => {
     const targetOs = serviceOrders.find(o => o.id === orderId);
-    if (!targetOs) return;
+    if (!targetOs || targetOs.status === 'cancelada' || targetOs.convertedToSaleId) return;
     const fin = calculateServiceOrderFinancials(targetOs, getPaidAmountForSource('os', targetOs.id));
+    if (targetOs.paymentStatus === 'pago' || (fin.grandTotal > 0.009 && fin.remainingBalance <= 0.01)) {
+      const existingRecs = getReceiptsForSource('os', targetOs.id).filter(r => !r.cancelled);
+      if (existingRecs.length > 0) openReceiptModal(existingRecs[0]);
+      return;
+    }
     setReceivingOsModal(targetOs);
-    setOsPayAmount(fin.remainingBalance > 0 ? fin.remainingBalance : fin.grandTotal);
+    setOsPayAmount(fin.remainingBalance);
     setOsPayMethod(targetOs.paymentMethod || companySettings.defaultPaymentMethod || 'pix');
     setOsPayNotes('');
   };
@@ -81,10 +87,24 @@ export const FinancialView: React.FC = () => {
   const handleConfirmOsPayment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!receivingOsModal) return;
-    const amount = Number(Number(osPayAmount || 0).toFixed(2));
+    const nowMs = Date.now();
+    if (nowMs - finOsPayLockRef.current < 3000) return;
+
+    const liveOs = serviceOrders.find(o => o.id === receivingOsModal.id) || receivingOsModal;
+    const fin = calculateServiceOrderFinancials(liveOs, getPaidAmountForSource('os', liveOs.id));
+    if (liveOs.paymentStatus === 'pago' || (fin.grandTotal > 0.009 && fin.remainingBalance <= 0.01)) {
+      setReceivingOsModal(null);
+      setOsPayNotes('');
+      return;
+    }
+
+    const rawAmount = Number(Number(osPayAmount || 0).toFixed(2));
+    const amount = fin.grandTotal > 0.009 ? Number(Math.min(rawAmount, fin.remainingBalance).toFixed(2)) : rawAmount;
     if (amount <= 0.009) return;
 
-    settleServiceOrderInPdv(receivingOsModal.id, {
+    finOsPayLockRef.current = nowMs;
+
+    settleServiceOrderInPdv(liveOs.id, {
       payments: [
         {
           id: `fin-pay-${Date.now()}`,
@@ -97,7 +117,7 @@ export const FinancialView: React.FC = () => {
       paymentMethod: osPayMethod,
       paidAmount: amount,
       terminalName: 'Financeiro - Contas a Receber',
-      orderOverride: receivingOsModal,
+      orderOverride: liveOs,
       notes: osPayNotes.trim() || undefined
     });
 
@@ -851,7 +871,7 @@ export const FinancialView: React.FC = () => {
                         <td className="py-3 px-4 text-center">
                           <div className="inline-flex items-center gap-1.5 flex-wrap justify-center">
                             {(() => {
-                              const recs = getReceiptsForSource(item.type, item.id);
+                              const recs = getReceiptsForSource(item.type, item.id).filter(r => !r.cancelled);
                               if (recs.length === 0) return null;
                               return (
                                 <button
@@ -931,7 +951,7 @@ export const FinancialView: React.FC = () => {
                       <span className="font-mono font-bold text-sm text-slate-900 tabular-nums">{formatBRL(item.total)}</span>
                       <div className="flex items-center gap-1.5">
                         {(() => {
-                          const recs = getReceiptsForSource(item.type, item.id);
+                          const recs = getReceiptsForSource(item.type, item.id).filter(r => !r.cancelled);
                           if (recs.length === 0) return null;
                           return (
                             <button
